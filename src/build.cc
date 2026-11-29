@@ -1062,7 +1062,27 @@ bool Builder::ExtractDeps(BuildResult::CommandCompleted& result,
     if (!deps.Parse(&content, err))
       return false;
 
-    // XXX check depfile matches expected output.
+    // A stale or misdirected depfile must not wire another edge's headers
+    // into the deps log. Accept any declared output (including secondary
+    // outputs of multi-output rules), but no foreign outputs.
+    if (deps.outs_.empty()) {
+      *err = depfile + ": no outputs declared";
+      return false;
+    }
+    for (StringPiece& output : deps.outs_) {
+      uint64_t slash_bits;
+      CanonicalizePath(const_cast<char*>(output.str_), &output.len_,
+                       &slash_bits);
+      const auto& outputs = result.edge->outputs_;
+      if (std::none_of(outputs.begin(), outputs.end(),
+                       [&output](const Node* node) {
+                         return StringPiece(node->path()) == output;
+                       })) {
+        *err = depfile + ": depfile mentions '" + output.AsString() +
+               "' as an output, but no such output was declared";
+        return false;
+      }
+    }
     deps_nodes->reserve(deps.ins_.size());
     for (vector<StringPiece>::iterator i = deps.ins_.begin();
          i != deps.ins_.end(); ++i) {

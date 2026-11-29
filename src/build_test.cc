@@ -2503,6 +2503,47 @@ TEST_F(BuildWithQueryDepsLogTest, TwoOutputsDepFileMSVC) {
   EXPECT_EQ("in1", out2_deps->nodes[0]->path());
 }
 
+TEST_F(BuildWithQueryDepsLogTest, ForeignDepfileOutputRejected) {
+  ASSERT_NO_FATAL_FAILURE(AssertParse(&state_,
+"build out: cat in1\n"
+"  deps = gcc\n"
+"  depfile = out.d\n"));
+  string err;
+  ASSERT_TRUE(builder_.AddTarget("out", &err));
+  fs_.Create("out.d", "other.o: in2\n");
+  EXPECT_EQ(builder_.Build(&err), ExitFailure);
+  EXPECT_EQ("subcommand failed", err);
+  EXPECT_EQ(nullptr, log_.GetDeps(state_.LookupNode("out")));
+  EXPECT_GT(fs_.Stat("out.d", &err), 0);
+}
+
+TEST_F(BuildWithQueryDepsLogTest, MixedDepfileOutputsRejected) {
+  ASSERT_NO_FATAL_FAILURE(AssertParse(&state_,
+"build out: cat in1\n"
+"  deps = gcc\n"
+"  depfile = out.d\n"));
+  string err;
+  ASSERT_TRUE(builder_.AddTarget("out", &err));
+  fs_.Create("out.d", "out other.o: in2\n");
+  EXPECT_EQ(builder_.Build(&err), ExitFailure);
+  EXPECT_EQ(nullptr, log_.GetDeps(state_.LookupNode("out")));
+}
+
+TEST_F(BuildWithQueryDepsLogTest, CanonicalDepfileOutputAndPhonyHeader) {
+  ASSERT_NO_FATAL_FAILURE(AssertParse(&state_,
+"build out: cat in1\n"
+"  deps = gcc\n"
+"  depfile = out.d\n"));
+  string err;
+  ASSERT_TRUE(builder_.AddTarget("out", &err));
+  fs_.Create("out.d", "./out: in2\nin2:\n");
+  EXPECT_EQ(builder_.Build(&err), ExitSuccess);
+  const DepsLog::Deps* deps = log_.GetDeps(state_.LookupNode("out"));
+  ASSERT_NE(nullptr, deps);
+  ASSERT_EQ(1, deps->node_count);
+  EXPECT_EQ("in2", deps->nodes[0]->path());
+}
+
 /// Test a GCC-style deps log with multiple outputs.
 TEST_F(BuildWithQueryDepsLogTest, TwoOutputsDepFileGCCOneLine) {
   ASSERT_NO_FATAL_FAILURE(AssertParse(&state_,
@@ -4428,7 +4469,7 @@ TEST_F(BuildWithDepsLogTest, ValidationThroughDepfile) {
     fs_.Create("in", "");
     fs_.Create("in2", "");
     fs_.Create("in3", "");
-    fs_.Create("out2.d", "out: out");
+    fs_.Create("out2.d", "out2: out");
 
     State state;
     ASSERT_NO_FATAL_FAILURE(AddCatRule(&state));
