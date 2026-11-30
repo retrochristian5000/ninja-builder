@@ -1882,11 +1882,14 @@ NORETURN void real_main(int argc, char** argv) {
     if (options.phony_cycle_should_err) {
       parser_opts.phony_cycle_action_ = kPhonyCycleActionError;
     }
-    ManifestParser parser(&ninja.state_, &ninja.disk_interface_, parser_opts);
     string err;
-    if (!parser.Load(options.input_file, &err)) {
-      status->Error("%s", err.c_str());
-      exit(1);
+    {
+      // Parsing scratch storage is not needed during log loading or builds.
+      ManifestParser parser(&ninja.state_, &ninja.disk_interface_, parser_opts);
+      if (!parser.Load(options.input_file, &err)) {
+        status->Error("%s", err.c_str());
+        exit(1);
+      }
     }
 
     if (options.tool && options.tool->when == Tool::RUN_AFTER_LOAD)
