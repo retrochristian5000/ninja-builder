@@ -70,6 +70,23 @@ State::State() {
   AddPool(&kConsolePool);
 }
 
+State::~State() {
+  // Edges refer to nodes, rules, and pools; release them first.
+  for (Edge* edge : edges_)
+    delete edge;
+  for (const auto& entry : pools_) {
+    if (entry.second != &kDefaultPool && entry.second != &kConsolePool)
+      delete entry.second;
+  }
+  for (const auto& entry : paths_)
+    delete entry.second;
+}
+
+BindingEnv* State::NewBindingEnv(BindingEnv* parent) {
+  owned_envs_.emplace_back(new BindingEnv(parent));
+  return owned_envs_.back().get();
+}
+
 void State::AddPool(Pool* pool) {
   assert(LookupPool(pool->name()) == NULL);
   pools_[pool->name()] = pool;
