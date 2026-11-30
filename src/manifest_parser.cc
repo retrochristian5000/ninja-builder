@@ -314,7 +314,7 @@ bool ManifestParser::ParseEdge(string* err) {
 
   // Bindings on edges are rare, so allocate per-edge envs only when needed.
   bool has_indent_token = lexer_.PeekToken(Lexer::INDENT);
-  BindingEnv* env = has_indent_token ? new BindingEnv(env_) : env_;
+  BindingEnv* env = has_indent_token ? state_->NewBindingEnv(env_) : env_;
   while (has_indent_token) {
     string key;
     EvalString val;
@@ -430,7 +430,7 @@ bool ManifestParser::ParseFileInclude(bool new_scope, string* err) {
     subparser_.reset(new ManifestParser(state_, file_reader_, options_));
   }
   if (new_scope) {
-    subparser_->env_ = new BindingEnv(env_);
+    subparser_->env_ = state_->NewBindingEnv(env_);
   } else {
     subparser_->env_ = env_;
   }
