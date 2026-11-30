@@ -16,6 +16,7 @@
 #define NINJA_STATE_H_
 
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -97,6 +98,12 @@ struct State {
   static Pool kConsolePool;
 
   State();
+  ~State();
+  State(const State&) = delete;
+  State& operator=(const State&) = delete;
+
+  /// Own a manifest scope for the lifetime of the graph.
+  BindingEnv* NewBindingEnv(BindingEnv* parent);
 
   void AddPool(Pool* pool);
   Pool* LookupPool(const std::string& pool_name);
@@ -139,6 +146,9 @@ struct State {
 
   BindingEnv bindings_;
   std::vector<Node*> defaults_;
+
+ private:
+  std::vector<std::unique_ptr<BindingEnv>> owned_envs_;
 };
 
 #endif  // NINJA_STATE_H_
