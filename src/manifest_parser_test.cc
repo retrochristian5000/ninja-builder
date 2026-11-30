@@ -874,6 +874,39 @@ TEST_F(ParserTest, SubNinja) {
   EXPECT_EQ("varref outer", state.edges_[2]->EvaluateCommand());
 }
 
+TEST_F(ParserTest, GraphOutlivesParserAcrossReloads) {
+  fs_.Create("scope.ninja",
+             "var = inner\n"
+             "build scoped: run\n"
+             "  var = edge\n"
+             "build inherited: run\n");
+
+  // Repeat the same lifecycle as manifest regeneration.
+  for (int cycle = 0; cycle < 5; ++cycle) {
+    State graph;
+    string err;
+    {
+      ManifestParser parser(&graph, &fs_);
+      ASSERT_TRUE(parser.ParseTest(
+          "pool custom\n"
+          "  depth = 2\n"
+          "rule run\n"
+          "  command = echo $var\n"
+          "  pool = custom\n"
+          "var = outer\n"
+          "subninja scope.ninja\n"
+          "build root: run scoped inherited\n", &err));
+    }
+    ASSERT_EQ(3u, graph.edges_.size());
+    EXPECT_EQ("echo edge", graph.edges_[0]->EvaluateCommand());
+    EXPECT_EQ("echo inner", graph.edges_[1]->EvaluateCommand());
+    EXPECT_EQ("echo outer", graph.edges_[2]->EvaluateCommand());
+    ASSERT_TRUE(graph.LookupPool("custom"));
+    EXPECT_EQ(2, graph.LookupPool("custom")->depth());
+    VerifyGraph(graph);
+  }
+}
+
 TEST_F(ParserTest, MissingSubNinja) {
   ManifestParser parser(&state, &fs_);
   string err;
