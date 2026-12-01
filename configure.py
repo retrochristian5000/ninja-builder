@@ -497,10 +497,10 @@ objs = []
 if platform.supports_ninja_browse():
     n.comment('browse_py.h is used to inline browse.py.')
     n.rule('inline',
-           command='"%s"' % src('inline.sh') + ' $varname < $in > $out',
+           command=shlex.quote(sys.executable) + ' "$root/src/inline.py" $varname $in $out',
            description='INLINE $out')
     n.build(built('browse_py.h'), 'inline', src('browse.py'),
-            implicit=src('inline.sh'),
+            implicit=src('inline.py'),
             variables=[('varname', 'kBrowsePy')])
     n.newline()
 

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.15)
 
-include(CheckSymbolExists)
+include(CheckCXXSymbolExists)
 include(CheckIPOSupported)
 
 option(NINJA_BUILD_BINARY "Build ninja binary" ON)
@@ -52,7 +52,6 @@ else()
     # Both g++ and clang++ define the symbol by default, because the C++
     # standard library headers require it, but *not* gcc and clang, which
     # are used by check_symbol_exists().
-    include(CheckCXXSymbolExists)
     check_cxx_symbol_exists(ppoll poll.h HAVE_PPOLL)
     if(HAVE_PPOLL)
       add_compile_definitions(USE_PPOLL=1)
@@ -85,28 +84,9 @@ target_include_directories(libninja-re2c PRIVATE src)
 
 # --- Check for 'browse' mode support
 function(check_platform_supports_browse_mode RESULT)
-  # Make sure the inline.sh script works on this platform.
-  # It uses the shell commands such as 'od', which may not be available.
-
-  execute_process(
-    COMMAND sh -c "echo 'TEST' | src/inline.sh var"
-    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
-    RESULT_VARIABLE inline_result
-    OUTPUT_QUIET
-    ERROR_QUIET
-  )
-  if(NOT inline_result EQUAL "0")
-    # The inline script failed, so browse mode is not supported.
-    set(${RESULT} "0" PARENT_SCOPE)
-    if(NOT WIN32)
-      message(WARNING "browse feature omitted due to inline script failure")
-    endif()
-    return()
-  endif()
-
-  # Now check availability of the unistd header
-  check_symbol_exists(fork "unistd.h" HAVE_FORK)
-  check_symbol_exists(pipe "unistd.h" HAVE_PIPE)
+  # Browse requires native process and pipe support, not shell utilities.
+  check_cxx_symbol_exists(fork "unistd.h" HAVE_FORK)
+  check_cxx_symbol_exists(pipe "unistd.h" HAVE_PIPE)
   set(browse_supported 0)
   if (HAVE_FORK AND HAVE_PIPE)
     set(browse_supported 1)
@@ -223,14 +203,15 @@ if(platform_supports_ninja_browse)
   # Inlines src/browse.py into the browse_py.h header, so that it can be included
   # by src/browse.cc
   add_custom_command(
-    OUTPUT build/browse_py.h
-    MAIN_DEPENDENCY src/browse.py
-    DEPENDS src/inline.sh
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${PROJECT_BINARY_DIR}/build
-    COMMAND src/inline.sh kBrowsePy
-            < src/browse.py
-            > ${PROJECT_BINARY_DIR}/build/browse_py.h
-    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+    OUTPUT "${PROJECT_BINARY_DIR}/build/browse_py.h"
+    MAIN_DEPENDENCY "${PROJECT_SOURCE_DIR}/src/browse.py"
+    DEPENDS "${PROJECT_SOURCE_DIR}/src/inline.cmake"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${PROJECT_BINARY_DIR}/build"
+    COMMAND "${CMAKE_COMMAND}"
+            "-DINPUT=${PROJECT_SOURCE_DIR}/src/browse.py"
+            "-DOUTPUT=${PROJECT_BINARY_DIR}/build/browse_py.h"
+            "-DVARNAME=kBrowsePy"
+            -P "${PROJECT_SOURCE_DIR}/src/inline.cmake"
     VERBATIM
   )
 
