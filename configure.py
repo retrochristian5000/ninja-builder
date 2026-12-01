@@ -278,7 +278,7 @@ configure_args = sys.argv[1:]
 if '--bootstrap' in configure_args:
     configure_args.remove('--bootstrap')
 n.variable('configure_args', ' '.join(configure_args))
-env_keys = set(['CXX', 'AR', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS'])
+env_keys = set(['CXX', 'AR', 'CFLAGS', 'CPPFLAGS', 'CXXFLAGS', 'LDFLAGS'])
 configure_env = dict((k, os.environ[k]) for k in os.environ if k in env_keys)
 if configure_env:
     config_str = ' '.join([k + '=' + shlex.quote(configure_env[k])
@@ -441,12 +441,15 @@ def shell_escape(str: str) -> str:
         return "'%s'" % str.replace("'", "\\'")
     return str
 
-if 'CFLAGS' in configure_env:
-    cflags.append(configure_env['CFLAGS'])
-    ldflags.append(configure_env['CFLAGS'])
-if 'CXXFLAGS' in configure_env:
-    cflags.append(configure_env['CXXFLAGS'])
-    ldflags.append(configure_env['CXXFLAGS'])
+# Ninja compiles all its sources as C++. Keep CFLAGS as a legacy fallback
+# rather than merging two language-specific flag sets. CPPFLAGS are compile
+# only; C++ driver flags also reach linking (e.g. target, SDK, sanitizers).
+if configure_env.get('CPPFLAGS'):
+    cflags.append(configure_env['CPPFLAGS'])
+cxx_driver_flags = configure_env.get('CXXFLAGS', configure_env.get('CFLAGS', ''))
+if cxx_driver_flags:
+    cflags.append(cxx_driver_flags)
+    ldflags.append(cxx_driver_flags)
 n.variable('cflags', ' '.join(shell_escape(flag) for flag in cflags))
 if 'LDFLAGS' in configure_env:
     ldflags.append(configure_env['LDFLAGS'])
