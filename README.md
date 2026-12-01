@@ -87,6 +87,31 @@ The default (environment variable unset or `0`) retains the ordinary
 edge-count critical-path heuristic. This policy has no effect on a clean build
 without historical timings, and it is not a guaranteed wall-clock improvement.
 
+## Inspecting dependency logs without modifying them
+
+For dependency-log diagnostics, inspect the original binary `.ninja_deps`
+file with the system `od` utility before running Ninja again. Ninja's log
+loader can remove an invalid header or truncate a damaged record while
+recovering. Stop active builds first to obtain a stable view.
+
+```sh
+od -A n -t x1 -N 16 -v build/.ninja_deps
+od -A x -t x1 -N 128 -v build/.ninja_deps
+```
+
+Replace the path with the actual build directory (or `.ninja_deps` if there
+is no separate build directory). The first command displays the header; the
+second displays up to 128 bytes, including offsets and initial record data.
+For log format version 4, the first 12 bytes are the signature
+`23 20 6e 69 6e 6a 61 64 65 70 73 0a` (a newline-terminated
+`# ninjadeps`), followed by a native-endian 32-bit version number:
+`04 00 00 00` on little-endian hosts or `00 00 00 04` on big-endian
+hosts. A short or unexpected header merits further investigation; a matching
+header does not establish that the remaining records are valid.
+
+This is a read-only, optional troubleshooting workflow, not a requirement
+for building or running Ninja. No external log parser is required.
+
 ## Generating documentation
 
 ### Ninja Manual
