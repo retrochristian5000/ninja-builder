@@ -1,5 +1,12 @@
 #!/bin/bash
 
+# The packaging lane can use a system or managed sed executable.
+SED=${SED:-sed}
+if ! command -v "$SED" >/dev/null 2>&1; then
+    printf 'error: RPM packaging requires a usable sed executable: %s\n' "$SED" >&2
+    exit 1
+fi
+
 echo Building ninja RPMs..
 GITROOT=$(git rev-parse --show-toplevel)
 cd $GITROOT
@@ -14,8 +21,8 @@ mkdir -p $RPMTOPDIR/{SOURCES,SPECS}
 git archive --format=tar --prefix=ninja-${VER}-${REL}/ HEAD | gzip -c > $RPMTOPDIR/SOURCES/ninja-${VER}-${REL}.tar.gz
 
 # Convert git log to RPM's ChangeLog format (shown with rpm -qp --changelog <rpm file>)
-sed -e "s/%{ver}/$VER/" -e "s/%{rel}/$REL/" misc/packaging/ninja.spec > $RPMTOPDIR/SPECS/ninja.spec
-git log --format="* %cd %aN%n- (%h) %s%d%n" --date=local | sed -r 's/[0-9]+:[0-9]+:[0-9]+ //' >> $RPMTOPDIR/SPECS/ninja.spec
+"$SED" -e "s/%{ver}/$VER/" -e "s/%{rel}/$REL/" misc/packaging/ninja.spec > "$RPMTOPDIR/SPECS/ninja.spec" || exit 1
+git log --format="* %cd %aN%n- (%h) %s%d%n" --date=local | "$SED" -E 's/[0-9]+:[0-9]+:[0-9]+ //' >> "$RPMTOPDIR/SPECS/ninja.spec" || exit 1
 
 # Build SRC and binary RPMs
 rpmbuild    --quiet                       \
