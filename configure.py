@@ -22,6 +22,7 @@ or use a meta-build system that supports Ninja output."""
 from optparse import OptionParser
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from typing import Optional, Union, Dict, List, Any, TYPE_CHECKING
@@ -278,7 +279,7 @@ configure_args = sys.argv[1:]
 if '--bootstrap' in configure_args:
     configure_args.remove('--bootstrap')
 n.variable('configure_args', ' '.join(configure_args))
-env_keys = set(['CXX', 'AR', 'CFLAGS', 'CPPFLAGS', 'CXXFLAGS', 'LDFLAGS'])
+env_keys = set(['CXX', 'AR', 'CFLAGS', 'CPPFLAGS', 'CXXFLAGS', 'LDFLAGS', 'RE2C'])
 configure_env = dict((k, os.environ[k]) for k in os.environ if k in env_keys)
 if configure_env:
     config_str = ' '.join([k + '=' + shlex.quote(configure_env[k])
@@ -511,15 +512,36 @@ if platform.supports_ninja_browse():
     n.newline()
 
 n.comment('the depfile parser and ninja lexers are generated using re2c.')
-def has_re2c() -> bool:
-    try:
-        proc = subprocess.Popen(['re2c', '-V'], stdout=subprocess.PIPE)
-        return int(proc.communicate()[0], 10) >= 1503
-    except OSError:
-        return False
-if has_re2c():
+def select_re2c() -> Optional[str]:
+    # An empty explicit value disables regeneration. Otherwise a selected
+    # executable is authoritative: never silently fall back to another tool.
+    explicit = 'RE2C' in configure_env
+    requested = configure_env.get('RE2C', 're2c')
+    if not requested:
+        return None
+    candidate = shutil.which(requested)
+    if candidate:
+        candidate = os.path.abspath(candidate)
+        # Ninja's bootstrap variable expansion cannot carry literal dollars.
+        if any(c in candidate for c in '$\r\n'):
+            raise RuntimeError('unsupported re2c executable path: ' + candidate)
+        try:
+            result = subprocess.run([candidate, '-V'], capture_output=True,
+                                    check=False, timeout=10)
+            if result.returncode == 0 and int(result.stdout, 10) >= 1503:
+                return candidate
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass
+    if explicit:
+        raise RuntimeError('RE2C must select re2c >= 0.15.3: ' + requested)
+    return None
+
+re2c = select_re2c()
+if re2c:
+    re2c_command = (subprocess.list2cmdline([re2c]) if os.name == 'nt'
+                    else shlex.quote(re2c))
     n.rule('re2c',
-           command='re2c -b -i --no-generation-date --no-version -o $out $in',
+           command=re2c_command + ' -b -i --no-generation-date --no-version -o $out $in',
            description='RE2C $out')
     # Generate the .cc files in the source directory so we can check them in.
     n.build(src('depfile_parser.cc'), 're2c', src('depfile_parser.in.cc'))
