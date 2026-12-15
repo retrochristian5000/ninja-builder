@@ -14,6 +14,10 @@
 
 #include <assert.h>
 #include <stdio.h>
+#ifdef __APPLE__
+#include <fcntl.h>
+#include <sys/stat.h>
+#endif
 #ifdef _WIN32
 #include <io.h>
 #include <windows.h>
@@ -96,6 +100,25 @@ TEST_F(DiskInterfaceTest, StatExistingFile) {
   EXPECT_GT(disk_.Stat("file", &err), 1);
   EXPECT_EQ("", err);
 }
+
+#ifdef __APPLE__
+TEST_F(DiskInterfaceTest, StatSubsecondEpochMtime) {
+  ASSERT_TRUE(Touch("epoch"));
+  string err;
+  for (long ns : {0L, 123456789L, 987654321L}) {
+    struct timespec times[2] = {{0, ns}, {0, ns}};
+    ASSERT_EQ(0, utimensat(AT_FDCWD, "epoch", times, 0));
+    struct stat st;
+    ASSERT_EQ(0, stat("epoch", &st));
+    // Use the actual stored timestamp: other Darwin filesystems may round it.
+    const TimeStamp expected =
+        (int64_t)st.st_mtimespec.tv_sec * 1000000000LL +
+        st.st_mtimespec.tv_nsec;
+    EXPECT_EQ(expected == 0 ? 1 : expected, disk_.Stat("epoch", &err));
+    EXPECT_TRUE(err.empty());
+  }
+}
+#endif
 
 #ifdef _WIN32
 TEST_F(DiskInterfaceTest, StatExistingFileWithLongPath) {
@@ -313,6 +336,28 @@ TimeStamp StatTest::Stat(const string& path, string* err) const {
   if (i == mtimes_.end())
     return 0;  // File not found.
   return i->second;
+}
+
+TEST_F(StatTest, MakeDirsReusesOnlyLastCheckedParent) {
+  mtimes_["obj"] = 1;
+  mtimes_["other"] = 1;
+  string last_dir;
+  ASSERT_TRUE(MakeDirs("obj/file.o", &last_dir));
+  ASSERT_TRUE(MakeDirs("obj/file.d", &last_dir));
+  ASSERT_EQ(1u, stats_.size());
+  EXPECT_EQ("obj", stats_[0]);
+
+  ASSERT_TRUE(MakeDirs("other/file.o", &last_dir));
+  ASSERT_TRUE(MakeDirs("obj/next.o", &last_dir));
+  ASSERT_EQ(3u, stats_.size());
+  EXPECT_EQ("other", stats_[1]);
+  EXPECT_EQ("obj", stats_[2]);
+
+  // A fresh edge must check the directory again.
+  last_dir.clear();
+  ASSERT_TRUE(MakeDirs("obj/fresh.o", &last_dir));
+  ASSERT_EQ(4u, stats_.size());
+  EXPECT_EQ("obj", stats_[3]);
 }
 
 TEST_F(StatTest, Simple) {

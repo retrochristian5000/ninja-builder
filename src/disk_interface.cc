@@ -174,23 +174,37 @@ bool StatAllFilesInDir(const string& dir, map<string, TimeStamp>* stamps,
 // DiskInterface ---------------------------------------------------------------
 
 bool DiskInterface::MakeDirs(const string& path) {
+  return MakeDirs(path, nullptr);
+}
+
+bool DiskInterface::MakeDirs(const string& path, string* last_dir) {
   string dir = DirName(path);
   if (dir.empty())
     return true;  // Reached root; assume it's there.
-  string err;
-  TimeStamp mtime = Stat(dir, &err);
-  if (mtime < 0) {
-    Error("%s", err.c_str());
-    return false;
+  if (last_dir && *last_dir == dir)
+    return true;
+
+  {
+    METRIC_RECORD("mkdir parent stat");
+    string err;
+    TimeStamp mtime = Stat(dir, &err);
+    if (mtime < 0) {
+      Error("%s", err.c_str());
+      return false;
+    }
+    if (mtime > 0) {
+      if (last_dir)
+        *last_dir = dir;
+      return true;
+    }
   }
-  if (mtime > 0)
-    return true;  // Exists already; we're done.
 
   // Directory doesn't exist.  Try creating its parent first.
-  bool success = MakeDirs(dir);
-  if (!success)
+  if (!MakeDirs(dir) || !MakeDir(dir))
     return false;
-  return MakeDir(dir);
+  if (last_dir)
+    *last_dir = dir;
+  return true;
 }
 
 // RealDiskInterface -----------------------------------------------------------
@@ -263,22 +277,25 @@ TimeStamp RealDiskInterface::Stat(const string& path, string* err) const {
     *err = "stat(" + path + "): " + strerror(errno);
     return -1;
   }
-  // Some users (Flatpak) set mtime to 0, this should be harmless
-  // and avoids conflicting with our return value of 0 meaning
-  // that it doesn't exist.
+  // Some users set mtime to 0. Reserve zero for a missing file.
+#if defined(__APPLE__)
+  // APFS supports subsecond timestamps even in the first epoch second.
+  // Do not collapse distinct nanosecond mtimes merely because tv_sec is zero.
+  const TimeStamp mtime = (int64_t)st.st_mtimespec.tv_sec * 1000000000LL +
+                         st.st_mtimespec.tv_nsec;
+  return mtime == 0 ? 1 : mtime;
+#else
   if (st.st_mtime == 0)
     return 1;
 #if defined(_AIX)
   return (int64_t)st.st_mtime * 1000000000LL + st.st_mtime_n;
-#elif defined(__APPLE__)
-  return ((int64_t)st.st_mtimespec.tv_sec * 1000000000LL +
-          st.st_mtimespec.tv_nsec);
 #elif defined(st_mtime) // A macro, so we're likely on modern POSIX.
   return (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
 #else
   return (int64_t)st.st_mtime * 1000000000LL + st.st_mtimensec;
 #endif
-#endif
+#endif  // __APPLE__
+#endif  // _WIN32
 }
 
 bool RealDiskInterface::WriteFile(const string& path, const string& contents,

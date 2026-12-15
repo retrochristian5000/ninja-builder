@@ -67,6 +67,10 @@ struct DiskInterface: public FileReader {
   /// Create all the parent directories for path; like mkdir -p
   /// `basename path`.
   bool MakeDirs(const std::string& path);
+
+  /// Reuse the last successfully checked parent within one build edge.
+  /// The caller must not retain last_dir across edges or filesystem changes.
+  bool MakeDirs(const std::string& path, std::string* last_dir);
 };
 
 /// Implementation of DiskInterface that actually hits the disk.

@@ -870,15 +870,17 @@ bool Builder::StartEdge(Edge* edge, string* err) {
   status_->BuildEdgeStarted(edge, start_time_millis);
 
   TimeStamp build_start = config_.dry_run ? 0 : -1;
+  std::string last_output_dir;
 
   // Create directories necessary for outputs and remember the current
   // filesystem mtime to record later
   // XXX: this will block; do we care?
   for (vector<Node*>::iterator o = edge->outputs_.begin();
        o != edge->outputs_.end(); ++o) {
-    if (!disk_interface_->MakeDirs((*o)->path()))
+    if (!disk_interface_->MakeDirs((*o)->path(), &last_output_dir))
       return false;
     if (build_start == -1) {
+      METRIC_RECORD("command start timestamp");
       disk_interface_->WriteFile(lock_file_path_, "", false);
       build_start = disk_interface_->Stat(lock_file_path_, err);
       if (build_start == -1)
@@ -891,7 +893,8 @@ bool Builder::StartEdge(Edge* edge, string* err) {
   // Create depfile directory if needed.
   // XXX: this may also block; do we care?
   std::string depfile = edge->GetUnescapedDepfile();
-  if (!depfile.empty() && !disk_interface_->MakeDirs(depfile))
+  if (!depfile.empty() &&
+      !disk_interface_->MakeDirs(depfile, &last_output_dir))
     return false;
 
   // Create response file, if needed
