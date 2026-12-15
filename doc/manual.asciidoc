@@ -422,6 +422,14 @@ each of them with a missing include error or equivalent pointing to the
 generated file.
 _Available since Ninja 1.11._
 
+`volume`:: (Darwin fork extension) report the mounted filesystem and its
+case-sensitive, case-preserving, local, read-only and fast-statfs capabilities
+for an existing path (default: current directory). Unknown capabilities are
+reported explicitly. This read-only diagnostic does not parse a build manifest,
+infer FileVault status, or change build scheduling or pathname lookup.
+For APFS, case sensitivity and case preservation are independent of encryption;
+compare source, build and cache paths separately.
+
 `recompact`:: recompact the `.ninja_deps` file. _Available since Ninja 1.4._
 
 `restat`:: updates all recorded file modification timestamps in the `.ninja_log`

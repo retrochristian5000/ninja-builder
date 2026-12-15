@@ -22,6 +22,11 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+#ifdef __APPLE__
+#include <sys/attr.h>
+#include <sys/mount.h>
+#endif
+
 #ifdef _WIN32
 #include <direct.h>  // _mkdir
 #include <windows.h>
@@ -404,6 +409,59 @@ int RealDiskInterface::RemoveFile(const string& path) {
 #endif
   return 0;
 }
+
+#ifdef __APPLE__
+namespace {
+
+const char* VolumeCapability(const vol_capabilities_attr_t& caps,
+                             unsigned group, uint32_t bit) {
+  if (!(caps.valid[group] & bit))
+    return "unknown";
+  return caps.capabilities[group] & bit ? "yes" : "no";
+}
+
+}  // namespace
+
+bool RealDiskInterface::DescribeVolume(const string& path, string* info,
+                                       string* err) const {
+  struct statfs fs = {};
+  if (statfs(path.c_str(), &fs) != 0) {
+    *err = "statfs(" + path + "): " + strerror(errno);
+    return false;
+  }
+
+  struct attrlist attrs = {};
+  attrs.bitmapcount = ATTR_BIT_MAP_COUNT;
+  attrs.volattr = ATTR_VOL_INFO | ATTR_VOL_CAPABILITIES;
+  struct {
+    uint32_t length;
+    vol_capabilities_attr_t caps;
+  } result = {};
+  // Volume attributes are queried at the mount root, not the build directory.
+  // An unsupported attribute leaves the capability unknown.
+  if (getattrlist(fs.f_mntonname, &attrs, &result, sizeof(result), 0) != 0 ||
+      result.length != sizeof(result))
+    result.caps = {};
+
+  *info = "filesystem: " + string(fs.f_fstypename) + "\n";
+  *info += "case-sensitive: ";
+  *info += VolumeCapability(result.caps, VOL_CAPABILITIES_FORMAT,
+                            VOL_CAP_FMT_CASE_SENSITIVE);
+  *info += "\ncase-preserving: ";
+  *info += VolumeCapability(result.caps, VOL_CAPABILITIES_FORMAT,
+                            VOL_CAP_FMT_CASE_PRESERVING);
+  *info += "\nlocal: ";
+  *info += (fs.f_flags & MNT_LOCAL) ? "yes" : "no";
+  *info += "\nread-only: ";
+  *info += (fs.f_flags & MNT_RDONLY) ? "yes" : "no";
+  *info += "\nfast-statfs: ";
+  *info += VolumeCapability(result.caps, VOL_CAPABILITIES_FORMAT,
+                            VOL_CAP_FMT_FAST_STATFS);
+  // Neither statfs nor these capability bits describes FileVault/key policy.
+  *info += "\nencryption: unknown\n";
+  return true;
+}
+#endif
 
 void RealDiskInterface::AllowStatCache(bool allow) {
 #ifdef _WIN32

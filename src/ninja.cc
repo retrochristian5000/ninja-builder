@@ -142,6 +142,9 @@ struct NinjaMain : public BuildLogUser {
   int ToolUrtle(const Options* options, int argc, char** argv);
   int ToolRules(const Options* options, int argc, char* argv[]);
   int ToolWinCodePage(const Options* options, int argc, char* argv[]);
+#ifdef __APPLE__
+  int ToolVolume(const Options* options, int argc, char* argv[]);
+#endif
 
   /// Open the build log.
   /// @return false on error.
@@ -731,6 +734,22 @@ int NinjaMain::ToolWinCodePage(const Options* options, int argc, char* argv[]) {
     return 1;
   }
   printf("Build file encoding: %s\n", GetACP() == CP_UTF8? "UTF-8" : "ANSI");
+  return 0;
+}
+#endif
+
+#ifdef __APPLE__
+int NinjaMain::ToolVolume(const Options*, int argc, char* argv[]) {
+  if (argc > 1) {
+    fprintf(stderr, "usage: ninja -t volume [existing-path]\n");
+    return 1;
+  }
+  string info, err;
+  if (!disk_interface_.DescribeVolume(argc == 1 ? argv[0] : ".", &info, &err)) {
+    Error("%s", err.c_str());
+    return 1;
+  }
+  fputs(info.c_str(), stdout);
   return 0;
 }
 #endif
@@ -1387,6 +1406,10 @@ const Tool* ChooseTool(const string& tool_name) {
 #ifdef _WIN32
     { "wincodepage", "print the Windows code page used by ninja",
       Tool::RUN_AFTER_FLAGS, &NinjaMain::ToolWinCodePage },
+#endif
+#ifdef __APPLE__
+    { "volume", "report Darwin filesystem capabilities for an existing path",
+      Tool::RUN_AFTER_FLAGS, &NinjaMain::ToolVolume },
 #endif
     { NULL, NULL, Tool::RUN_AFTER_FLAGS, NULL }
   };

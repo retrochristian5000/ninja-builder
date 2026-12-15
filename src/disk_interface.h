@@ -88,6 +88,12 @@ struct RealDiskInterface : public DiskInterface {
   /// Whether stat information can be cached.  Only has an effect on Windows.
   void AllowStatCache(bool allow);
 
+#ifdef __APPLE__
+  /// Report capabilities of the mounted volume containing an existing path.
+  bool DescribeVolume(const std::string& path, std::string* info,
+                      std::string* err) const;
+#endif
+
 #ifdef _WIN32
   /// Whether long paths are enabled.  Only has an effect on Windows.
   bool AreLongPathsEnabled() const;
