@@ -302,6 +302,38 @@ TEST_F(SubprocessTest, SetWithMulti) {
   EXPECT_FALSE(subprocs_.HasFinished());
 }
 
+#ifndef _WIN32
+TEST_F(SubprocessTest, BurstCompletionPreservesOwnershipAndOutput) {
+  const size_t count = 32;
+  vector<Subprocess*> processes;
+  vector<string> expected;
+  for (size_t i = 0; i < count; ++i) {
+    expected.push_back("job-" + to_string(i));
+    Subprocess* proc = subprocs_.Add("printf '%s' " + expected.back());
+    ASSERT_NE(nullptr, proc);
+    processes.push_back(proc);
+  }
+
+  while (!subprocs_.running_.empty())
+    subprocs_.DoWork();
+
+  ASSERT_EQ(count, subprocs_.finished_.size());
+  for (size_t i = 0; i < count; ++i) {
+    Subprocess* proc = subprocs_.NextFinished();
+    ASSERT_NE(nullptr, proc);
+    size_t index = 0;
+    while (index < count && processes[index] != proc)
+      ++index;
+    ASSERT_LT(index, count);
+    EXPECT_EQ(expected[index], proc->GetOutput());
+    EXPECT_EQ(ExitSuccess, proc->Finish());
+    processes[index] = nullptr;
+    delete proc;
+  }
+  EXPECT_FALSE(subprocs_.HasFinished());
+}
+#endif
+
 #if defined(USE_PPOLL)
 TEST_F(SubprocessTest, SetWithLots) {
   // Arbitrary big number; needs to be over 1024 to confirm we're no longer

@@ -577,6 +577,7 @@ void Plan::ComputeCriticalPath() {
 }
 
 void Plan::ScheduleInitialEdges() {
+  METRIC_RECORD("ScheduleInitialEdges");
   // Add ready edges to queue.
   assert(ready_.empty());
   std::set<Pool*> pools;

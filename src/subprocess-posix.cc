@@ -406,15 +406,18 @@ SubprocessSet::SubprocessSet() {
 void SubprocessSet::CheckConsoleProcessTerminated(SubprocessSet::WorkResult* work_result) {
   if (!s_sigchld_received)
     return;
-  for (auto i = running_.begin(); i != running_.end(); ) {
+  auto kept = running_.begin();
+  for (auto i = running_.begin(); i != running_.end(); ++i) {
     if ((*i)->use_console_ && (*i)->TryFinish(WNOHANG)) {
       finished_.push(*i);
-      i = running_.erase(i);
       *work_result = WorkResult::SubprocFinished;
     } else {
-      ++i;
+      if (kept != i)
+        *kept = *i;
+      ++kept;
     }
   }
+  running_.erase(kept, running_.end());
 }
 
 SubprocessSet::~SubprocessSet() {
@@ -500,26 +503,27 @@ SubprocessSet::WorkResult SubprocessSet::DoWork() {
 
   // Iterate through both the pollfd set and the running set.
   // All valid fds in the running set are in the pollfd, in the same order.
+  // Compact survivors once, preserving the pollfd and completion order.
   nfds_t cur_nfd = 0;
-  for (vector<Subprocess*>::iterator i = running_.begin();
-       i != running_.end(); ) {
+  auto kept = running_.begin();
+  for (auto i = running_.begin(); i != running_.end(); ++i) {
     int fd = (*i)->fd_;
-    if (fd < 0) {
-      ++i;
-      continue;
-    }
-    assert(fd == fds[cur_nfd].fd);
-    if (fds[cur_nfd++].revents) {
-      (*i)->OnPipeReady();
-      if ((*i)->Done()) {
-        finished_.push(*i);
-        i = running_.erase(i);
-        work_result = WorkResult::SubprocFinished;
-        continue;
+    if (fd >= 0) {
+      assert(fd == fds[cur_nfd].fd);
+      if (fds[cur_nfd++].revents) {
+        (*i)->OnPipeReady();
+        if ((*i)->Done()) {
+          finished_.push(*i);
+          work_result = WorkResult::SubprocFinished;
+          continue;
+        }
       }
     }
-    ++i;
+    if (kept != i)
+      *kept = *i;
+    ++kept;
   }
+  running_.erase(kept, running_.end());
 
   // Jobserver token is available. Make sure that we only react
   // to jobserver tokens if no other work was done
@@ -575,20 +579,23 @@ SubprocessSet::WorkResult SubprocessSet::DoWork() {
   if (IsInterrupted())
     return WorkResult::Interrupted;
 
-  for (vector<Subprocess*>::iterator i = running_.begin();
-       i != running_.end(); ) {
+  // Compact survivors once rather than shifting the vector for each exit.
+  auto kept = running_.begin();
+  for (auto i = running_.begin(); i != running_.end(); ++i) {
     int fd = (*i)->fd_;
     if (fd >= 0 && FD_ISSET(fd, &set)) {
       (*i)->OnPipeReady();
       if ((*i)->Done()) {
         finished_.push(*i);
-        i = running_.erase(i);
         work_result = WorkResult::SubprocFinished;
         continue;
       }
     }
-    ++i;
+    if (kept != i)
+      *kept = *i;
+    ++kept;
   }
+  running_.erase(kept, running_.end());
 
   // Jobserver token is available. Make sure that we only react
   // to jobserver tokens if no other work was done
