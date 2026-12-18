@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <functional>
 #include <unordered_set>
+#include <utility>
 
 #if defined(__SVR4) && defined(__sun)
 #include <sys/termios.h>
@@ -948,7 +949,7 @@ bool Builder::FinishCommand(BuildResult::CommandCompleted& result,
   running_edges_.erase(it);
 
   status_->BuildEdgeFinished(edge, start_time_millis, end_time_millis,
-                             result.status, result.output);
+                             result.status, std::move(result.output));
 
   // The rest of this function only applies to successful commands.
   if (!result.success()) {

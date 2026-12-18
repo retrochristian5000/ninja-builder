@@ -91,8 +91,8 @@ const char* SpellcheckString(const char* text, ...);
 
 bool islatinalpha(int c);
 
-/// Removes all Ansi escape codes (http://www.termsys.demon.co.uk/vtansi.htm).
-std::string StripAnsiEscapeCodes(const std::string& in);
+/// Remove ANSI CSI sequences in place without making a copy of the output.
+void StripAnsiEscapeCodesInPlace(std::string* output);
 
 /// @return the number of processors on the machine.  Useful for an initial
 /// guess for how many jobs to run in parallel.  @return 0 on error.

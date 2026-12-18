@@ -221,7 +221,7 @@ void StatusPrinter::RecalculateProgressPrediction() {
 
 void StatusPrinter::BuildEdgeFinished(Edge* edge, int64_t start_time_millis,
                                       int64_t end_time_millis, ExitStatus exit_code,
-                                      const string& output) {
+                                      string output) {
   time_millis_ = end_time_millis;
   ++finished_edges_;
 
@@ -283,12 +283,9 @@ void StatusPrinter::BuildEdgeFinished(Edge* edge, int64_t start_time_millis,
     // (Launching subprocesses in pseudo ttys doesn't work because there are
     // only a few hundred available on some systems, and ninja can launch
     // thousands of parallel compile commands.)
-    if (printer_.supports_color() || output.find('\x1b') == std::string::npos) {
-      printer_.PrintOnNewLine(output);
-    } else {
-      std::string final_output = StripAnsiEscapeCodes(output);
-      printer_.PrintOnNewLine(final_output);
-    }
+    if (!printer_.supports_color())
+      StripAnsiEscapeCodesInPlace(&output);
+    printer_.PrintOnNewLine(output);
 
 #ifdef _WIN32
     fflush(stdout);

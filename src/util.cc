@@ -569,27 +569,36 @@ bool islatinalpha(int c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 }
 
-string StripAnsiEscapeCodes(const string& in) {
-  string stripped;
-  stripped.reserve(in.size());
+void StripAnsiEscapeCodesInPlace(string* output) {
+  const size_t size = output->size();
+  size_t read = output->find('\33');
+  if (read == string::npos)
+    return;
 
-  for (size_t i = 0; i < in.size(); ++i) {
-    if (in[i] != '\33') {
-      // Not an escape code.
-      stripped.push_back(in[i]);
-      continue;
+  char* data = &(*output)[0];
+  size_t write = read;
+  while (read < size) {
+    // Drop ESC itself, and for a CSI also skip through the next [a-zA-Z].
+    ++read;
+    if (read < size && data[read] == '[') {
+      ++read;
+      while (read < size && !islatinalpha(data[read]))
+        ++read;
+      if (read < size)
+        ++read;
     }
 
-    // Only strip CSIs for now.
-    if (i + 1 >= in.size()) break;
-    if (in[i + 1] != '[') continue;  // Not a CSI.
-    i += 2;
+    const size_t start = read;
+    read = output->find('\33', start);
+    if (read == string::npos)
+      read = size;
 
-    // Skip everything up to and including the next [a-zA-Z].
-    while (i < in.size() && !islatinalpha(in[i]))
-      ++i;
+    // Copy the ordinary bytes in one span.  The ranges can overlap.
+    const size_t length = read - start;
+    memmove(data + write, data + start, length);
+    write += length;
   }
-  return stripped;
+  output->resize(write);
 }
 
 #if defined(__linux__) || defined(__GLIBC__)

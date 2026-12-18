@@ -29,9 +29,10 @@ struct Status {
   virtual void EdgeRemovedFromPlan(const Edge* edge) = 0;
   virtual void BuildEdgeStarted(const Edge* edge,
                                 int64_t start_time_millis) = 0;
+  /// Receives the output buffer so the status implementation can reuse it.
   virtual void BuildEdgeFinished(Edge* edge, int64_t start_time_millis,
                                  int64_t end_time_millis, ExitStatus exit_code,
-                                 const std::string& output) = 0;
+                                 std::string output) = 0;
   virtual void BuildStarted() = 0;
   virtual void BuildFinished() = 0;
 

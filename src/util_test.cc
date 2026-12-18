@@ -501,18 +501,38 @@ TEST(PathEscaping, SensibleWin32PathsAreNotNeedlesslyEscaped) {
 }
 
 TEST(StripAnsiEscapeCodes, EscapeAtEnd) {
-  string stripped = StripAnsiEscapeCodes("foo\33");
-  EXPECT_EQ("foo", stripped);
+  string output = "foo\33";
+  StripAnsiEscapeCodesInPlace(&output);
+  EXPECT_EQ("foo", output);
 
-  stripped = StripAnsiEscapeCodes("foo\33[");
-  EXPECT_EQ("foo", stripped);
+  output = "foo\33[";
+  StripAnsiEscapeCodesInPlace(&output);
+  EXPECT_EQ("foo", output);
 }
 
 TEST(StripAnsiEscapeCodes, StripColors) {
   // An actual clang warning.
   string input = "\33[1maffixmgr.cxx:286:15: \33[0m\33[0;1;35mwarning: "
                  "\33[0m\33[1musing the result... [-Wparentheses]\33[0m";
-  string stripped = StripAnsiEscapeCodes(input);
+  StripAnsiEscapeCodesInPlace(&input);
   EXPECT_EQ("affixmgr.cxx:286:15: warning: using the result... [-Wparentheses]",
-            stripped);
+            input);
+}
+
+TEST(StripAnsiEscapeCodes, PreservesBinaryOutputAndNonCsiText) {
+  string output = "\33[31m";
+  output.append("x\0y", 3);
+  output += "\33[0m\33!\33[12";
+  StripAnsiEscapeCodesInPlace(&output);
+  EXPECT_EQ(string("x\0y!", 4), output);
+}
+
+TEST(StripAnsiEscapeCodes, NoEscapes) {
+  string output;
+  StripAnsiEscapeCodesInPlace(&output);
+  EXPECT_TRUE(output.empty());
+
+  output.assign("x\0y\n", 4);
+  StripAnsiEscapeCodesInPlace(&output);
+  EXPECT_EQ(string("x\0y\n", 4), output);
 }
