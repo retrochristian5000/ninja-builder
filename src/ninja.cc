@@ -1487,10 +1487,11 @@ bool DebugEnable(const string& name) {
 
 /// Set a warning flag.  Returns false if Ninja should exit instead of
 /// continuing.
-bool WarningEnable(const string& name, Options* options) {
+bool WarningEnable(const string& name, Options* options, BuildConfig* config) {
   if (name == "list") {
     printf("warning flags:\n"
 "  phonycycle={err,warn}  phony build statement references itself\n"
+"  missingoutput={off,warn}  successful command leaves a declared output missing\n"
     );
     return false;
   } else if (name == "phonycycle=err") {
@@ -1498,6 +1499,9 @@ bool WarningEnable(const string& name, Options* options) {
     return true;
   } else if (name == "phonycycle=warn") {
     options->phony_cycle_should_err = false;
+    return true;
+  } else if (name == "missingoutput=off" || name == "missingoutput=warn") {
+    config->warn_missing_outputs = name == "missingoutput=warn";
     return true;
   } else if (name == "dupbuild=err" ||
              name == "dupbuild=warn") {
@@ -1508,8 +1512,9 @@ bool WarningEnable(const string& name, Options* options) {
     Warning("deprecated warning 'depfilemulti'");
     return true;
   } else {
-    const char* suggestion = SpellcheckString(name.c_str(), "phonycycle=err",
-                                              "phonycycle=warn", nullptr);
+    const char* suggestion = SpellcheckString(
+        name.c_str(), "phonycycle=err", "phonycycle=warn",
+        "missingoutput=off", "missingoutput=warn", nullptr);
     if (suggestion) {
       Error("unknown warning flag '%s', did you mean '%s'?",
             name.c_str(), suggestion);
@@ -1838,7 +1843,7 @@ int ReadFlags(int* argc, char*** argv,
         config->progress_status_format = optarg;
         break;
       case 'w':
-        if (!WarningEnable(optarg, options))
+        if (!WarningEnable(optarg, options, config))
           return 1;
         break;
       case 'C':

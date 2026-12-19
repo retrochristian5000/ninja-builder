@@ -156,6 +156,51 @@ class Output(unittest.TestCase):
         '',
     ))
 
+    def test_missing_output_warning(self) -> None:
+        for binding in ('', '  restat = 1\n', '  generator = 1\n'):
+            with self.subTest(binding=binding), BuildDir(
+                'rule partial\n'
+                '  command = printf contents > present\n'
+                f'{binding}'
+                'build present missing-explicit | missing-implicit: partial\n'
+            ) as build:
+                def invoke(*flags):
+                    return subprocess.run(
+                        [NINJA_PATH, *flags], cwd=build.path, env=default_env,
+                        capture_output=True, text=True, check=True,
+                    )
+
+                self.assertEqual(invoke().stderr, '')
+                warning = invoke('-w', 'missingoutput=warn').stderr
+                for output in ('missing-explicit', 'missing-implicit'):
+                    self.assertIn(f"command succeeded but did not produce output '{output}'", warning)
+                self.assertNotIn("output 'present'", warning)
+                self.assertEqual(
+                    invoke('-w', 'missingoutput=warn', '-w', 'missingoutput=off').stderr,
+                    '',
+                )
+        result = subprocess.run([NINJA_PATH, '-w', 'list'], capture_output=True, text=True)
+        self.assertIn('missingoutput={off,warn}', result.stdout)
+
+    def test_missing_output_warning_ignores_dry_run_failure_and_phony(self) -> None:
+        with BuildDir("""
+            rule succeed
+              command = true
+            rule fail
+              command = exit 1
+            build absent: succeed
+            build failed: fail
+            build alias: phony
+        """) as build:
+            for args, code in [(('-n', 'absent'), 0), (('failed',), 1), (('alias',), 0)]:
+                with self.subTest(args=args):
+                    result = subprocess.run(
+                        [NINJA_PATH, '-w', 'missingoutput=warn', *args],
+                        cwd=build.path, env=default_env, capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertNotIn('did not produce output', result.stderr)
+
     def _test_expected_error(self, plan: str, flags: T.Optional[str],expected: str,
                              *args, exit_code: T.Optional[int]=None, **kwargs)->None:
         """Run Ninja with a given plan and flags, and verify its cooked output against an expected content.

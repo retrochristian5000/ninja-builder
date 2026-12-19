@@ -193,6 +193,7 @@ struct BuildConfig {
   };
   Verbosity verbosity = NORMAL;
   bool dry_run = false;
+  bool warn_missing_outputs = false;
   int parallelism = 1;
   bool disable_jobserver_client = false;
   int failures_allowed = 1;

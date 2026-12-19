@@ -41,6 +41,13 @@ jobs:
         Output.test_console_with_inherited_sigchld_ignore
       working-directory: build/Release
 
+    - name: Verify opt-in missing output warnings
+      run: >-
+        python3 ../../misc/output_test.py
+        Output.test_missing_output_warning
+        Output.test_missing_output_warning_ignores_dry_run_failure_and_phony
+      working-directory: build/Release
+
     - name: Verify Darwin volume diagnostic
       shell: bash
       working-directory: build/Release

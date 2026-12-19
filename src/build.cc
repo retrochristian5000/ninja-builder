@@ -969,19 +969,36 @@ bool Builder::FinishCommand(BuildResult::CommandCompleted& result,
     // attempting to touch/stat the temp file when the edge started and
     // we should fall back to recording the outputs' current mtime in the
     // log.
-    if (record_mtime == 0 || restat || generator) {
-      for (vector<Node*>::iterator o = edge->outputs_.begin();
-           o != edge->outputs_.end(); ++o) {
-        TimeStamp new_mtime = disk_interface_->Stat((*o)->path(), err);
-        if (new_mtime == -1)
-          return false;
+    const bool record_output_mtime = record_mtime == 0 || restat || generator;
+    if (record_output_mtime || config_.warn_missing_outputs) {
+      string warning_stat_err;
+      for (Node* output : edge->outputs_) {
+        TimeStamp new_mtime = disk_interface_->Stat(
+            output->path(), record_output_mtime ? err : &warning_stat_err);
+        if (new_mtime == -1) {
+          if (record_output_mtime)
+            return false;
+          // A stat performed only for the warning must not fail the build.
+          status_->NewLine();
+          status_->Warning("could not verify output '%s': %s "
+                           "[-w missingoutput=warn]",
+                           output->path().c_str(), warning_stat_err.c_str());
+          continue;
+        }
+        if (new_mtime == 0 && config_.warn_missing_outputs) {
+          status_->NewLine();
+          status_->Warning("command succeeded but did not produce output '%s' "
+                           "[-w missingoutput=warn]", output->path().c_str());
+        }
+        if (!record_output_mtime)
+          continue;
         if (new_mtime > record_mtime)
           record_mtime = new_mtime;
-        if ((*o)->mtime() == new_mtime && restat) {
+        if (output->mtime() == new_mtime && restat) {
           // The rule command did not change the output.  Propagate the clean
           // state through the build graph.
           // Note that this also applies to nonexistent outputs (mtime == 0).
-          if (!plan_.CleanNode(&scan_, *o, err))
+          if (!plan_.CleanNode(&scan_, output, err))
             return false;
           node_cleaned = true;
         }

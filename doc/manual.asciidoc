@@ -187,6 +187,19 @@ Ninja defaults to running commands in parallel anyway, so typically
 you don't need to pass `-j`.)
 
 
+Checking for missing build outputs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Run `ninja -w missingoutput=warn` to diagnose successful commands that
+leave a declared output missing. Ninja checks both explicit and implicit
+outputs, including outputs from `restat` rules. Dry runs, failed commands,
+and phony targets are not checked. The warning does not change the
+result of the build or which targets are considered up to date.
+
+The check is off by default, as some build rules intentionally leave
+outputs absent. Use `-w missingoutput=off` to disable it again, or
+`ninja -w list` to see the available warning flags.
+
 GNU Jobserver support
 ~~~~~~~~~~~~~~~~~~~~~
 
