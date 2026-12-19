@@ -166,6 +166,19 @@ bool Subprocess::Start(SubprocessSet* set, const string& command) {
       Fatal("pipe: %s", strerror(errno));
     fd_ = output_pipe[0];
     subproc_stdout_fd = output_pipe[1];
+    // pipe() can reuse closed standard descriptors. The spawn actions
+    // overwrite stdin, stdout and stderr, then close the original writer.
+    // Keep that writer distinct from all three action destinations.
+    if (subproc_stdout_fd <= STDERR_FILENO) {
+      int fd;
+      do {
+        fd = fcntl(subproc_stdout_fd, F_DUPFD, STDERR_FILENO + 1);
+      } while (fd < 0 && errno == EINTR);
+      if (fd < 0)
+        Fatal("fcntl(F_DUPFD): %s", strerror(errno));
+      close(subproc_stdout_fd);
+      subproc_stdout_fd = fd;
+    }
 #if !defined(USE_PPOLL)
     // If available, we use ppoll in DoWork(); otherwise we use pselect
     // and so must avoid overly-large FDs.

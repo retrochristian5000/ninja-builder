@@ -18,10 +18,12 @@
 #include "test.h"
 
 #ifndef _WIN32
+#include <errno.h>
 // SetWithLots need setrlimit.
 #include <stdio.h>
 #include <sys/time.h>
 #include <sys/resource.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -303,6 +305,37 @@ TEST_F(SubprocessTest, SetWithMulti) {
 }
 
 #ifndef _WIN32
+TEST_F(SubprocessTest, CaptureOutputWithClosedStandardDescriptors) {
+  // Isolate changes to standard descriptors from the test runner.
+  for (unsigned closed : {3u, 5u, 6u, 7u}) {
+    SCOPED_TRACE(closed);
+    pid_t child = fork();
+    ASSERT_GE(child, 0);
+    if (child == 0) {
+      alarm(10);
+      for (int fd = STDIN_FILENO; fd <= STDERR_FILENO; ++fd) {
+        if (closed & (1u << fd))
+          close(fd);
+      }
+
+      Subprocess* proc = subprocs_.Add("printf out; printf err >&2");
+      while (!proc->Done())
+        subprocs_.DoWork();
+      _exit(proc->Finish() == ExitSuccess && proc->GetOutput() == "outerr"
+                ? 0 : 1);
+    }
+
+    int status;
+    pid_t waited;
+    do {
+      waited = waitpid(child, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    ASSERT_EQ(child, waited);
+    ASSERT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(0, WEXITSTATUS(status));
+  }
+}
+
 TEST_F(SubprocessTest, BurstCompletionPreservesOwnershipAndOutput) {
   const size_t count = 32;
   vector<Subprocess*> processes;
@@ -387,7 +420,6 @@ TEST_F(SubprocessTest, JobserverTokenAvailable) {
   ScopedPipe mock_jobserver;
   ASSERT_TRUE(mock_jobserver.IsValid());
 
-  int read_fd = mock_jobserver.read_fd_;
   int write_fd = mock_jobserver.write_fd_;
   subprocs_.SetJobserverFD(mock_jobserver.read_fd_);
 
