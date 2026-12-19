@@ -34,6 +34,10 @@ jobs:
       run: ./ninja_test
       working-directory: build/Release
 
+    - name: Verify console jobs with a blocked SIGCHLD in the launcher
+      run: python3 ../../misc/output_test.py Output.test_console_with_inherited_sigchld_mask
+      working-directory: build/Release
+
     - name: Verify Darwin volume diagnostic
       shell: bash
       working-directory: build/Release

@@ -397,6 +397,12 @@ SubprocessSet::SubprocessSet() {
   if (sigprocmask(SIG_BLOCK, &set, &old_mask_) < 0)
     Fatal("sigprocmask: %s", strerror(errno));
 
+  // A launcher can already have SIGCHLD blocked. Console jobs have no pipe
+  // to wake the wait, so always allow SIGCHLD while waiting. Keep the mask
+  // we restore and pass to spawned commands exactly as inherited.
+  wait_mask_ = old_mask_;
+  sigdelset(&wait_mask_, SIGCHLD);
+
   struct sigaction act;
   memset(&act, 0, sizeof(act));
   act.sa_handler = SetInterruptedFlag;
@@ -492,7 +498,7 @@ SubprocessSet::WorkResult SubprocessSet::DoWork() {
 
   interrupted_ = 0;
   s_sigchld_received = 0;
-  int ret = ppoll(&fds.front(), nfds, NULL, &old_mask_);
+  int ret = ppoll(&fds.front(), nfds, NULL, &wait_mask_);
   const int poll_errno = ret < 0 ? errno : 0;
   // Note: This can remove console processes from the running set, but that is
   // not a problem for the pollfd set, as console processes are not part of the
@@ -573,7 +579,7 @@ SubprocessSet::WorkResult SubprocessSet::DoWork() {
 
   interrupted_ = 0;
   s_sigchld_received = 0;
-  int ret = pselect(nfds, (nfds > 0 ? &set : nullptr), 0, 0, 0, &old_mask_);
+  int ret = pselect(nfds, (nfds > 0 ? &set : nullptr), 0, 0, 0, &wait_mask_);
   const int poll_errno = ret < 0 ? errno : 0;
   CheckConsoleProcessTerminated(&work_result);
   if (ret == -1) {

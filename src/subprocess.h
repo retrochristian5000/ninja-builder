@@ -161,6 +161,7 @@ struct SubprocessSet {
   struct sigaction old_hup_act_;
   struct sigaction old_chld_act_;
   sigset_t old_mask_;
+  sigset_t wait_mask_;  // As inherited, except allow receipt of SIGCHLD.
 
   int jobserver_fd_ = -1;
 #endif

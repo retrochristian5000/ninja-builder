@@ -8,6 +8,7 @@ In order to simulate a smart terminal it uses the 'script' command.
 import os
 import platform
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -706,6 +707,39 @@ build stamp-2: touch || dd-2
         self.assertEqual(
             actual_lines[2], "ninja: build stopped: multiple rules generate out."
         )
+
+    def test_console_with_inherited_sigchld_mask(self):
+        # Console jobs do not have an output pipe to wake Ninja when they exit.
+        python = shlex.quote(sys.executable).replace("$", "$$")
+        plan = f"""
+rule console
+  command = {python} check_mask.py $out
+  pool = console
+build first: console
+build second: console first
+"""
+        with BuildDir(plan) as b:
+            with open(os.path.join(b.path, 'check_mask.py'), 'w') as script:
+                script.write(dedent("""
+                    import pathlib
+                    import signal
+                    import sys
+
+                    mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+                    assert signal.SIGCHLD in mask
+                    assert signal.SIGINT in mask
+                    pathlib.Path(sys.argv[1]).touch()
+                """))
+            old_mask = signal.pthread_sigmask(
+                signal.SIG_BLOCK, [signal.SIGCHLD, signal.SIGINT])
+            try:
+                result = subprocess.run([NINJA_PATH], cwd=b.path,
+                                        env=default_env, capture_output=True,
+                                        text=True, timeout=10)
+            finally:
+                signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(os.path.isfile(os.path.join(b.path, 'second')))
 
     def test_issue_2681(self):
         """Ninja should return a status code of 130 when interrupted."""
