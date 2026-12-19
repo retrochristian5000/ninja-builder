@@ -337,12 +337,13 @@ ExitStatus ParseExitStatus(int status) {
     return static_cast<ExitStatus>(WEXITSTATUS(status));
   }
   if (WIFSIGNALED(status)) {
-    if (WTERMSIG(status) == SIGINT || WTERMSIG(status) == SIGTERM
-        || WTERMSIG(status) == SIGHUP)
+    const int signal = WTERMSIG(status);
+    if (signal == SIGINT || signal == SIGTERM || signal == SIGHUP)
       return ExitInterrupted;
+    // The wait status can also encode a core dump or platform-specific bits.
+    return static_cast<ExitStatus>(128 + signal);
   }
-  // At this point, we exit with any other signal+128
-  return static_cast<ExitStatus>(status + 128);
+  return ExitFailure;
 }
 
 } // anonymous namespace
@@ -366,7 +367,7 @@ void SubprocessSet::SetInterruptedFlag(int signum) {
   interrupted_ = signum;
 }
 
-void SubprocessSet::SigChldHandler(int signo, siginfo_t* info, void* context) {
+void SubprocessSet::SigChldHandler(int) {
   s_sigchld_received = 1;
 }
 
@@ -405,6 +406,7 @@ SubprocessSet::SubprocessSet() {
 
   struct sigaction act;
   memset(&act, 0, sizeof(act));
+  sigemptyset(&act.sa_mask);
   act.sa_handler = SetInterruptedFlag;
   if (sigaction(SIGINT, &act, &old_int_act_) < 0)
     Fatal("sigaction: %s", strerror(errno));
@@ -414,8 +416,9 @@ SubprocessSet::SubprocessSet() {
     Fatal("sigaction: %s", strerror(errno));
 
   memset(&act, 0, sizeof(act));
-  act.sa_flags = SA_SIGINFO | SA_NOCLDSTOP;
-  act.sa_sigaction = SigChldHandler;
+  sigemptyset(&act.sa_mask);
+  act.sa_flags = SA_NOCLDSTOP;
+  act.sa_handler = SigChldHandler;
   if (sigaction(SIGCHLD, &act, &old_chld_act_) < 0)
     Fatal("sigaction: %s", strerror(errno));
 }

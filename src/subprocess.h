@@ -140,7 +140,7 @@ struct SubprocessSet {
   static HANDLE ioport_;
 #else
   static void SetInterruptedFlag(int signum);
-  static void SigChldHandler(int signo, siginfo_t* info, void* context);
+  static void SigChldHandler(int);
 
   /// Store the signal number that causes the interruption.
   /// 0 if not interruption.

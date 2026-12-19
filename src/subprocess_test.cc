@@ -132,6 +132,18 @@ TEST_F(SubprocessTest, LargeCombinedOutput) {
   EXPECT_TRUE(subproc->GetOutput().empty());
 }
 
+TEST_F(SubprocessTest, SignaledChildExitStatus) {
+  for (bool use_console : {false, true}) {
+    SCOPED_TRACE(use_console);
+    Subprocess* subproc = subprocs_.Add("kill -KILL $$", use_console);
+    ASSERT_NE(nullptr, subproc);
+    while (!subproc->Done())
+      subprocs_.DoWork();
+
+    EXPECT_EQ(128 + SIGKILL, subproc->Finish());
+  }
+}
+
 TEST_F(SubprocessTest, InterruptChild) {
   Subprocess* subproc = subprocs_.Add("kill -INT $$");
   ASSERT_NE((Subprocess *) 0, subproc);

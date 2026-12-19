@@ -741,6 +741,27 @@ build second: console first
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(os.path.isfile(os.path.join(b.path, 'second')))
 
+    def test_console_with_inherited_sigchld_ignore(self):
+        # SIG_IGN can survive exec and let the kernel discard child statuses.
+        plan = """
+rule console
+  command = touch $out
+  pool = console
+build first: console
+build second: console first
+"""
+        launcher = (
+            "import os, signal, sys; "
+            "signal.signal(signal.SIGCHLD, signal.SIG_IGN); "
+            "os.execv(sys.argv[1], sys.argv[1:])"
+        )
+        with BuildDir(plan) as b:
+            result = subprocess.run([sys.executable, "-c", launcher, NINJA_PATH],
+                                    cwd=b.path, env=default_env, capture_output=True,
+                                    text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(os.path.isfile(os.path.join(b.path, 'second')))
+
     def test_issue_2681(self):
         """Ninja should return a status code of 130 when interrupted."""
         plan = r"""rule sleep
