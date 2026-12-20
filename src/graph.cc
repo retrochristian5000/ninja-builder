@@ -708,7 +708,16 @@ std::string EdgeEnv::MakePathList(const Node* const* const span,
   for (const Node* const* i = span; i != span + size; ++i) {
     if (!result.empty())
       result.push_back(sep);
-    const string& path = (*i)->PathDecanonicalized();
+    string path = (*i)->PathDecanonicalized();
+    // Canonicalization turns "./-x.c" into "-x.c", which every tool would
+    // read as an option. Keep a relative path that starts with '-' explicit.
+    if (!path.empty() && path[0] == '-') {
+#ifdef _WIN32
+      path.insert(0, ".\\");
+#else
+      path.insert(0, "./");
+#endif
+    }
     if (escape_in_out_ == kShellEscape) {
 #ifdef _WIN32
       GetWin32EscapedString(path, &result);

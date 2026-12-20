@@ -373,6 +373,26 @@ TEST_F(GraphTest, VarInOutPathEscaping) {
 #endif
 }
 
+TEST_F(GraphTest, VarInOutLeadingDash) {
+  // "./-x.c" canonicalizes to "-x.c"; $in and $out must not expand to
+  // something a command reads as an option, shell-quoted or not.
+  ASSERT_NO_FATAL_FAILURE(AssertParse(&state_,
+"rule cc\n"
+"  command = cc -c $in -o $out\n"
+"  rspfile = $out.rsp\n"
+"  rspfile_content = $in\n"
+"build ./-x.o: cc ./-x.c sub/-y.c\n"));
+
+  Edge* edge = GetNode("-x.o")->in_edge();
+#ifdef _WIN32
+  EXPECT_EQ("cc -c .\\-x.c sub/-y.c -o .\\-x.o", edge->EvaluateCommand());
+  EXPECT_EQ(".\\-x.c sub/-y.c", edge->GetBinding("rspfile_content"));
+#else
+  EXPECT_EQ("cc -c ./-x.c sub/-y.c -o ./-x.o", edge->EvaluateCommand());
+  EXPECT_EQ("./-x.c sub/-y.c", edge->GetBinding("rspfile_content"));
+#endif
+}
+
 // Regression test for https://github.com/ninja-build/ninja/issues/380
 TEST_F(GraphTest, DepfileWithCanonicalizablePath) {
   ASSERT_NO_FATAL_FAILURE(AssertParse(&state_,
