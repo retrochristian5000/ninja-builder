@@ -17,6 +17,9 @@
 #include <assert.h>
 #include <stdio.h>
 
+#include <set>
+#include <string>
+
 #include "disk_interface.h"
 #include "graph.h"
 #include "state.h"
@@ -124,10 +127,34 @@ int Cleaner::CleanAll(bool generator) {
   return status_;
 }
 
+namespace {
+std::string AsciiLower(StringPiece path) {
+  std::string lower(path.str_, path.len_);
+  for (char& c : lower) {
+    if (c >= 'A' && c <= 'Z')
+      c = static_cast<char>(c - 'A' + 'a');
+  }
+  return lower;
+}
+}  // namespace
+
 int Cleaner::CleanDead(const BuildLog::Entries& entries) {
   Reset();
   PrintHeader();
   LoadDyndeps();
+  // A stale output may differ from a live one only in case, e.g. after a
+  // generated file was renamed gen/foo.h -> gen/Foo.h. On a case-insensitive
+  // filesystem or directory (default APFS, NTFS, ext4 with +F) both names are
+  // one file, and removing the stale name would delete the live output.
+  // Case sensitivity can vary per directory, so never remove such a path; on
+  // a case-sensitive filesystem that only leaves a stale file behind.
+  std::set<std::string> live_folded;
+  for (State::Paths::const_iterator i = state_->paths_.begin();
+       i != state_->paths_.end(); ++i) {
+    const Node* node = i->second;
+    if (node->in_edge() || !node->out_edges().empty())
+      live_folded.insert(AsciiLower(i->first));
+  }
   for (BuildLog::Entries::const_iterator i = entries.begin(); i != entries.end(); ++i) {
     Node* n = state_->LookupNode(i->first);
     // Detecting stale outputs works as follows:
@@ -140,6 +167,8 @@ int Cleaner::CleanDead(const BuildLog::Entries& entries) {
     //   graph.
     //
     if (!n || (!n->in_edge() && n->out_edges().empty())) {
+      if (live_folded.count(AsciiLower(i->first)))
+        continue;
       Remove(i->first.AsString());
     }
   }

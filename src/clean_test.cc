@@ -558,6 +558,44 @@ TEST_F(CleanDeadTest, CleanDead) {
   log2.Close();
 }
 
+TEST_F(CleanDeadTest, CleanDeadKeepsCaseVariantOfLiveOutput) {
+  // gen/foo.h was renamed gen/Foo.h. On a case-insensitive filesystem the
+  // stale name is the live output, so cleandead must not remove it.
+  State state;
+  ASSERT_NO_FATAL_FAILURE(AssertParse(&state,
+"rule cat\n"
+"  command = cat $in > $out\n"
+"build gen/foo.h: cat in\n"
+"build gone.h: cat in\n"
+));
+  ASSERT_NO_FATAL_FAILURE(AssertParse(&state_,
+"build gen/Foo.h: cat in\n"
+));
+  fs_.Create("in", "");
+  fs_.Create("gen/foo.h", "");
+  fs_.Create("gone.h", "");
+
+  BuildLog log1;
+  string err;
+  EXPECT_TRUE(log1.OpenForWrite(kTestFilename, *this, &err));
+  ASSERT_EQ("", err);
+  log1.RecordCommand(state.edges_[0], 15, 18);
+  log1.RecordCommand(state.edges_[1], 20, 25);
+  log1.Close();
+
+  BuildLog log2;
+  EXPECT_TRUE(log2.Load(kTestFilename, &err));
+  ASSERT_EQ("", err);
+
+  Cleaner cleaner(&state_, config_, &fs_);
+  EXPECT_EQ(0, cleaner.CleanDead(log2.entries()));
+  EXPECT_EQ(1, cleaner.cleaned_files_count());
+  ASSERT_EQ(1u, fs_.files_removed_.size());
+  EXPECT_EQ("gone.h", *(fs_.files_removed_.begin()));
+  EXPECT_NE(0, fs_.Stat("gen/foo.h", &err));
+  log2.Close();
+}
+
 TEST_F(CleanDeadTest, CleanDeadPreservesInputs) {
   State state;
   ASSERT_NO_FATAL_FAILURE(AssertParse(&state,
