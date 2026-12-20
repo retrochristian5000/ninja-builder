@@ -946,6 +946,19 @@ TEST_F(BuildTest, OneStep) {
             command_runner_.commands_ran_);
 }
 
+TEST_F(BuildTest, UnwritableStartMarkerStopsBeforeRunning) {
+  // A read-only build directory, or a stale marker owned by someone else:
+  // the command must not run when its start time cannot be recorded.
+  Dirty("cat1");
+  fs_.unwritable_.insert(".ninja_lock");
+  string err;
+  EXPECT_TRUE(builder_.AddTarget("cat1", &err));
+  ASSERT_EQ("", err);
+  EXPECT_EQ(builder_.Build(&err), ExitFailure);
+  EXPECT_EQ("cannot write .ninja_lock to record when the command started", err);
+  EXPECT_TRUE(command_runner_.commands_ran_.empty());
+}
+
 TEST_F(BuildTest, OneStep2) {
   // Given a target with one dirty input,
   // we should rebuild the target.

@@ -882,7 +882,14 @@ bool Builder::StartEdge(Edge* edge, string* err) {
       return false;
     if (build_start == -1) {
       METRIC_RECORD("command start timestamp");
-      disk_interface_->WriteFile(lock_file_path_, "", false);
+      // Without the marker the start time is unknown, or an older marker
+      // supplies a stale one, and the result could not be recorded anyway:
+      // stop before running the command.
+      if (!disk_interface_->WriteFile(lock_file_path_, "", false)) {
+        *err = "cannot write " + lock_file_path_ +
+               " to record when the command started";
+        return false;
+      }
       build_start = disk_interface_->Stat(lock_file_path_, err);
       if (build_start == -1)
         build_start = 0;

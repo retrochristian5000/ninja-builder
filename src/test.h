@@ -82,6 +82,8 @@ struct VirtualFileSystem : public DiskInterface {
   FileMap files_;
   std::set<std::string> files_removed_;
   std::set<std::string> files_created_;
+  /// Paths whose WriteFile fails, as for a read-only directory.
+  std::set<std::string> unwritable_;
 
   /// A simple fake timestamp for file operations.
   int now_;

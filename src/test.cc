@@ -164,6 +164,8 @@ TimeStamp VirtualFileSystem::Stat(const string& path, string* err) const {
 
 bool VirtualFileSystem::WriteFile(const string& path, const string& contents,
                                   bool /*crlf_on_windows*/) {
+  if (unwritable_.count(path))
+    return false;
   Create(path, contents);
   return true;
 }
