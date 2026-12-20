@@ -35,11 +35,13 @@ DepfileParser::DepfileParser(DepfileParserOptions options)
 // reading the result of a shell command echoing a backslash!
 //
 // Rather than implement all of above, we follow what GCC/Clang produces:
-// Backslashes escape a space or hash sign.
-// When a space is preceded by 2N+1 backslashes, it is represents N backslashes
-// followed by space.
-// When a space is preceded by 2N backslashes, it represents 2N backslashes at
-// the end of a filename.
+// Backslashes escape a space, tab or hash sign.
+// When a space or tab is preceded by 2N+1 backslashes, it represents N
+// backslashes followed by that character.
+// When a space or tab is preceded by 2N backslashes, it represents 2N
+// backslashes at the end of a filename.
+// Other shell-special characters (* ; < > | ` ^ & ' " ?) are written
+// unescaped by GCC and Clang and are plain filename characters here.
 // A hash sign is escaped by a single backslash. All other backslashes remain
 // unchanged.
 //
@@ -75,17 +77,17 @@ bool DepfileParser::Parse(string* content, string* err) {
           0,   0,   0,   0,   0,   0,   0,   0,
           0,   0,   0,   0,   0,   0,   0,   0,
           0, 128, 128,   0,   0, 128, 128, 128,
-        128, 128,   0, 128, 128, 128, 128, 128,
-        128, 128, 128, 128, 128, 128, 128, 128,
-        128, 128, 128,   0,   0, 128,   0, 128,
         128, 128, 128, 128, 128, 128, 128, 128,
         128, 128, 128, 128, 128, 128, 128, 128,
         128, 128, 128, 128, 128, 128, 128, 128,
-        128, 128, 128, 128,   0, 128,   0, 128,
-          0, 128, 128, 128, 128, 128, 128, 128,
         128, 128, 128, 128, 128, 128, 128, 128,
         128, 128, 128, 128, 128, 128, 128, 128,
-        128, 128, 128, 128,   0, 128, 128,   0,
+        128, 128, 128, 128, 128, 128, 128, 128,
+        128, 128, 128, 128,   0, 128, 128, 128,
+        128, 128, 128, 128, 128, 128, 128, 128,
+        128, 128, 128, 128, 128, 128, 128, 128,
+        128, 128, 128, 128, 128, 128, 128, 128,
+        128, 128, 128, 128, 128, 128, 128,   0,
         128, 128, 128, 128, 128, 128, 128, 128,
         128, 128, 128, 128, 128, 128, 128, 128,
         128, 128, 128, 128, 128, 128, 128, 128,
@@ -104,52 +106,49 @@ bool DepfileParser::Parse(string* content, string* err) {
         128, 128, 128, 128, 128, 128, 128, 128
       };
       yych = *in;
-      if (yybm[0+yych] & 128) goto yy5;
-      if (yych <= '\r') {
-        if (yych <= '\t') {
-          if (yych >= 0x01) goto yy1;
-        } else {
-          if (yych <= '\n') goto yy3;
-          if (yych <= '\f') goto yy1;
-          goto yy4;
-        }
+      if (yybm[0+yych] & 128) goto yy6;
+      if (yych <= '\f') {
+        if (yych <= 0x00) goto yy1;
+        if (yych == '\n') goto yy4;
+        goto yy2;
       } else {
-        if (yych <= '$') {
-          if (yych <= '#') goto yy1;
-          goto yy7;
+        if (yych <= '#') {
+          if (yych <= '\r') goto yy5;
+          goto yy2;
         } else {
-          if (yych <= '>') goto yy1;
-          if (yych <= '\\') goto yy8;
-          goto yy1;
+          if (yych <= '$') goto yy8;
+          if (yych <= '\\') goto yy9;
+          goto yy2;
         }
       }
+yy1:
       ++in;
       {
         break;
       }
-yy1:
-      ++in;
 yy2:
+      ++in;
+yy3:
       {
         // For any other character (e.g. whitespace), swallow it here,
         // allowing the outer logic to loop around again.
         break;
       }
-yy3:
+yy4:
       ++in;
       {
         // A newline ends the current file name and the current rule.
         have_newline = true;
         break;
       }
-yy4:
-      yych = *++in;
-      if (yych == '\n') goto yy3;
-      goto yy2;
 yy5:
       yych = *++in;
-      if (yybm[0+yych] & 128) goto yy5;
+      if (yych == '\n') goto yy4;
+      goto yy3;
 yy6:
+      yych = *++in;
+      if (yybm[0+yych] & 128) goto yy6;
+yy7:
       {
         // Got a span of plain text.
         int len = (int)(in - start);
@@ -159,66 +158,69 @@ yy6:
         out += len;
         continue;
       }
-yy7:
-      yych = *++in;
-      if (yych == '$') goto yy9;
-      goto yy2;
 yy8:
+      yych = *++in;
+      if (yych == '$') goto yy10;
+      goto yy3;
+yy9:
       yych = *(yymarker = ++in);
-      if (yych <= ' ') {
-        if (yych <= '\n') {
-          if (yych <= 0x00) goto yy2;
-          if (yych <= '\t') goto yy10;
-          goto yy11;
+      if (yych <= 0x1F) {
+        if (yych <= '\t') {
+          if (yych <= 0x00) goto yy3;
+          if (yych <= 0x08) goto yy11;
+          goto yy12;
         } else {
-          if (yych == '\r') goto yy12;
-          if (yych <= 0x1F) goto yy10;
-          goto yy13;
+          if (yych <= '\n') goto yy13;
+          if (yych == '\r') goto yy14;
+          goto yy11;
         }
       } else {
         if (yych <= '9') {
-          if (yych == '#') goto yy14;
-          goto yy10;
+          if (yych <= ' ') goto yy12;
+          if (yych == '#') goto yy15;
+          goto yy11;
         } else {
-          if (yych <= ':') goto yy15;
-          if (yych == '\\') goto yy17;
-          goto yy10;
+          if (yych <= ':') goto yy16;
+          if (yych == '\\') goto yy18;
+          goto yy11;
         }
       }
-yy9:
+yy10:
       ++in;
       {
         // De-escape dollar character.
         *out++ = '$';
         continue;
       }
-yy10:
-      ++in;
-      goto yy6;
 yy11:
+      ++in;
+      goto yy7;
+yy12:
+      ++in;
+      {
+        // 2N+1 backslashes plus space or tab -> N backslashes plus that
+        // character.
+        int len = (int)(in - start);
+        int n = len / 2 - 1;
+        char escaped = *(in - 1);
+        if (out < start)
+          memset(out, '\\', n);
+        out += n;
+        *out++ = escaped;
+        continue;
+      }
+yy13:
       ++in;
       {
         // A line continuation ends the current file name.
         break;
       }
-yy12:
-      yych = *++in;
-      if (yych == '\n') goto yy11;
-      in = yymarker;
-      goto yy2;
-yy13:
-      ++in;
-      {
-        // 2N+1 backslashes plus space -> N backslashes plus space.
-        int len = (int)(in - start);
-        int n = len / 2 - 1;
-        if (out < start)
-          memset(out, '\\', n);
-        out += n;
-        *out++ = ' ';
-        continue;
-      }
 yy14:
+      yych = *++in;
+      if (yych == '\n') goto yy13;
+      in = yymarker;
+      goto yy3;
+yy15:
       ++in;
       {
         // De-escape hash sign, but preserve other leading backslashes.
@@ -229,17 +231,17 @@ yy14:
         *out++ = '#';
         continue;
       }
-yy15:
+yy16:
       yych = *++in;
       if (yych <= '\f') {
-        if (yych <= 0x00) goto yy18;
-        if (yych <= 0x08) goto yy16;
-        if (yych <= '\n') goto yy18;
+        if (yych <= 0x00) goto yy19;
+        if (yych <= 0x08) goto yy17;
+        if (yych <= '\n') goto yy19;
       } else {
-        if (yych <= '\r') goto yy18;
-        if (yych == ' ') goto yy18;
+        if (yych <= '\r') goto yy19;
+        if (yych == ' ') goto yy19;
       }
-yy16:
+yy17:
       {
         // De-escape colon sign, but preserve other leading backslashes.
         // Regular expression uses lookahead to make sure that no whitespace
@@ -251,29 +253,30 @@ yy16:
         *out++ = ':';
         continue;
       }
-yy17:
+yy18:
       yych = *++in;
-      if (yych <= ' ') {
-        if (yych <= '\n') {
-          if (yych <= 0x00) goto yy6;
-          if (yych <= '\t') goto yy10;
-          goto yy6;
+      if (yych <= 0x1F) {
+        if (yych <= '\t') {
+          if (yych <= 0x00) goto yy7;
+          if (yych <= 0x08) goto yy11;
+          goto yy20;
         } else {
-          if (yych == '\r') goto yy6;
-          if (yych <= 0x1F) goto yy10;
-          goto yy19;
+          if (yych <= '\n') goto yy7;
+          if (yych == '\r') goto yy7;
+          goto yy11;
         }
       } else {
         if (yych <= '9') {
-          if (yych == '#') goto yy14;
-          goto yy10;
+          if (yych <= ' ') goto yy20;
+          if (yych == '#') goto yy15;
+          goto yy11;
         } else {
-          if (yych <= ':') goto yy15;
-          if (yych == '\\') goto yy20;
-          goto yy10;
+          if (yych <= ':') goto yy16;
+          if (yych == '\\') goto yy21;
+          goto yy11;
         }
       }
-yy18:
+yy19:
       ++in;
       {
         // Backslash followed by : and whitespace.
@@ -287,36 +290,37 @@ yy18:
           have_newline = true;
         break;
       }
-yy19:
+yy20:
       ++in;
       {
-        // 2N backslashes plus space -> 2N backslashes, end of filename.
+        // 2N backslashes plus space or tab -> 2N backslashes, end of filename.
         int len = (int)(in - start);
         if (out < start)
           memset(out, '\\', len - 1);
         out += len - 1;
         break;
       }
-yy20:
+yy21:
       yych = *++in;
-      if (yych <= ' ') {
-        if (yych <= '\n') {
-          if (yych <= 0x00) goto yy6;
-          if (yych <= '\t') goto yy10;
-          goto yy6;
+      if (yych <= 0x1F) {
+        if (yych <= '\t') {
+          if (yych <= 0x00) goto yy7;
+          if (yych <= 0x08) goto yy11;
+          goto yy12;
         } else {
-          if (yych == '\r') goto yy6;
-          if (yych <= 0x1F) goto yy10;
-          goto yy13;
+          if (yych <= '\n') goto yy7;
+          if (yych == '\r') goto yy7;
+          goto yy11;
         }
       } else {
         if (yych <= '9') {
-          if (yych == '#') goto yy14;
-          goto yy10;
+          if (yych <= ' ') goto yy12;
+          if (yych == '#') goto yy15;
+          goto yy11;
         } else {
-          if (yych <= ':') goto yy15;
-          if (yych == '\\') goto yy17;
-          goto yy10;
+          if (yych <= ':') goto yy16;
+          if (yych == '\\') goto yy18;
+          goto yy11;
         }
       }
     }

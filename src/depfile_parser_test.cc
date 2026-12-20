@@ -231,6 +231,39 @@ TEST_F(DepfileParserTest, SpecialChars) {
             parser_.ins_[4].AsString());
 }
 
+TEST_F(DepfileParserTest, ShellSpecialChars) {
+  // GCC and Clang write these characters unescaped. Ending a filename at
+  // any of them leaves a nonexistent input that makes the edge dirty forever.
+  string err;
+  EXPECT_TRUE(Parse(
+"out.o: a*b.h c;d.h e<f>g.h h|i.h j`k.h l^m.h n&o'p\"q?r.h",
+      &err));
+  ASSERT_EQ("", err);
+  ASSERT_EQ(1u, parser_.outs_.size());
+  EXPECT_EQ("out.o", parser_.outs_[0].AsString());
+  ASSERT_EQ(7u, parser_.ins_.size());
+  EXPECT_EQ("a*b.h", parser_.ins_[0].AsString());
+  EXPECT_EQ("c;d.h", parser_.ins_[1].AsString());
+  EXPECT_EQ("e<f>g.h", parser_.ins_[2].AsString());
+  EXPECT_EQ("h|i.h", parser_.ins_[3].AsString());
+  EXPECT_EQ("j`k.h", parser_.ins_[4].AsString());
+  EXPECT_EQ("l^m.h", parser_.ins_[5].AsString());
+  EXPECT_EQ("n&o'p\"q?r.h", parser_.ins_[6].AsString());
+}
+
+TEST_F(DepfileParserTest, EscapedTab) {
+  // GCC escapes a tab in a filename like a space; an unescaped tab still
+  // separates filenames.
+  string err;
+  EXPECT_TRUE(Parse("out.o: a\\\tb.h c\\\\\\\td.h e\tf.h", &err));
+  ASSERT_EQ("", err);
+  ASSERT_EQ(4u, parser_.ins_.size());
+  EXPECT_EQ("a\tb.h", parser_.ins_[0].AsString());
+  EXPECT_EQ("c\\\td.h", parser_.ins_[1].AsString());
+  EXPECT_EQ("e", parser_.ins_[2].AsString());
+  EXPECT_EQ("f.h", parser_.ins_[3].AsString());
+}
+
 TEST_F(DepfileParserTest, UnifyMultipleOutputs) {
   // check that multiple duplicate targets are properly unified
   string err;

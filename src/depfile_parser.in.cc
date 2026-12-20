@@ -34,11 +34,13 @@ DepfileParser::DepfileParser(DepfileParserOptions options)
 // reading the result of a shell command echoing a backslash!
 //
 // Rather than implement all of above, we follow what GCC/Clang produces:
-// Backslashes escape a space or hash sign.
-// When a space is preceded by 2N+1 backslashes, it is represents N backslashes
-// followed by space.
-// When a space is preceded by 2N backslashes, it represents 2N backslashes at
-// the end of a filename.
+// Backslashes escape a space, tab or hash sign.
+// When a space or tab is preceded by 2N+1 backslashes, it represents N
+// backslashes followed by that character.
+// When a space or tab is preceded by 2N backslashes, it represents 2N
+// backslashes at the end of a filename.
+// Other shell-special characters (* ; < > | ` ^ & ' " ?) are written
+// unescaped by GCC and Clang and are plain filename characters here.
 // A hash sign is escaped by a single backslash. All other backslashes remain
 // unchanged.
 //
@@ -79,18 +81,20 @@ bool DepfileParser::Parse(string* content, string* err) {
       nul = "\000";
       newline = '\r'?'\n';
 
-      '\\\\'* '\\ ' {
-        // 2N+1 backslashes plus space -> N backslashes plus space.
+      '\\\\'* '\\' [ \t] {
+        // 2N+1 backslashes plus space or tab -> N backslashes plus that
+        // character.
         int len = (int)(in - start);
         int n = len / 2 - 1;
+        char escaped = *(in - 1);
         if (out < start)
           memset(out, '\\', n);
         out += n;
-        *out++ = ' ';
+        *out++ = escaped;
         continue;
       }
-      '\\\\'+ ' ' {
-        // 2N backslashes plus space -> 2N backslashes, end of filename.
+      '\\\\'+ [ \t] {
+        // 2N backslashes plus space or tab -> 2N backslashes, end of filename.
         int len = (int)(in - start);
         if (out < start)
           memset(out, '\\', len - 1);
@@ -134,7 +138,7 @@ bool DepfileParser::Parse(string* content, string* err) {
         *out++ = '$';
         continue;
       }
-      '\\'+ [^\000\r\n] | [a-zA-Z0-9+?"'&,/_:.~()}{%=@\x5B\x5D!\x80-\xFF-]+ {
+      '\\'+ [^\000\r\n] | [a-zA-Z0-9+?"'&*;<>|`^,/_:.~()}{%=@\x5B\x5D!\x80-\xFF-]+ {
         // Got a span of plain text.
         int len = (int)(in - start);
         // Need to shift it over if we're overwriting backslashes.
