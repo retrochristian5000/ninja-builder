@@ -41,6 +41,14 @@ jobs:
         Output.test_console_with_inherited_sigchld_ignore
       working-directory: build/Release
 
+    - name: Verify direct execution and nonblocking subprocess completion
+      run: >-
+        python3 ../../misc/output_test.py
+        Output.test_closed_output_does_not_block_other_jobs
+        Output.test_direct_exec_and_shell_fallback
+        Output.test_spawn_argument_limit_is_a_command_failure
+      working-directory: build/Release
+
     - name: Verify opt-in missing output warnings
       run: >-
         python3 ../../misc/output_test.py

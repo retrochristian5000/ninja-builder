@@ -82,12 +82,14 @@ struct Subprocess {
   /// specifically for this subprocess. The write-side of the pipe is given to
   /// the subprocess as combined stdout and stderr.
   /// In console mode no pipe is created: fd_ is -1, and process termination is
-  /// detected using the SIGCHLD signal and waitpid(WNOHANG).
+  /// detected using the SIGCHLD signal and waitpid(WNOHANG). The same applies
+  /// when a captured subprocess closes its output before exiting.
   int fd_;
   /// PID of the subprocess. Set to -1 when the subprocess is reaped.
   pid_t pid_;
   /// In POSIX platforms it is necessary to use waitpid(WNOHANG) to know whether
-  /// a certain subprocess has finished. This is done for terminal subprocesses.
+  /// a certain subprocess has finished. This is done after output pipe EOF
+  /// and for terminal subprocesses.
   /// However, this also causes the subprocess to be reaped before Finish() is
   /// called, so we need to store the ExitStatus so that a later Finish()
   /// invocation can return it.
@@ -152,7 +154,7 @@ struct SubprocessSet {
   /// Initialized to 0 before ppoll/pselect().
   /// Filled to 1 by SIGCHLD handler when a child process terminates.
   static volatile sig_atomic_t s_sigchld_received;
-  void CheckConsoleProcessTerminated(WorkResult* work_result);
+  void CheckProcessTerminated(WorkResult* work_result);
 
   void SetJobserverFD(int fd) { jobserver_fd_ = fd; }
 

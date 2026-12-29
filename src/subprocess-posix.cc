@@ -247,25 +247,30 @@ bool Subprocess::Start(SubprocessSet* set, const string& command) {
 
   vector<string> direct_args;
   vector<char*> direct_argv;
-  if (ParseDirectCommand(command, &direct_args)) {
+  const bool direct = ParseDirectCommand(command, &direct_args);
+  const char* executable = "/bin/sh";
+  if (direct) {
     direct_argv.reserve(direct_args.size() + 1);
     for (string& arg : direct_args)
       direct_argv.push_back(&arg[0]);
     direct_argv.push_back(NULL);
-    err = posix_spawn(&pid_, direct_argv[0], &action, &attr,
+    executable = direct_argv[0];
+    err = posix_spawn(&pid_, executable, &action, &attr,
                       direct_argv.data(), environ);
-  } else {
-    err = ENOTSUP;
   }
 
-  if (err != 0) {
-    const char* spawned_args[] = { "/bin/sh", "-c", command.c_str(), NULL };
-    err = posix_spawn(&pid_, "/bin/sh", &action, &attr,
+  // Preserve shell interpretation of executable lookup failures, including
+  // executable text files without a shebang. Resource/argument failures
+  // cannot be fixed by spawning yet another process.
+  if (!direct || err == ENOEXEC || err == ENOENT || err == ENOTDIR ||
+      err == EACCES || err == ETXTBSY || err == ELOOP || err == ENAMETOOLONG) {
+    executable = "/bin/sh";
+    const char* spawned_args[] = { executable, "-c", command.c_str(), NULL };
+    err = posix_spawn(&pid_, executable, &action, &attr,
           const_cast<char**>(spawned_args), environ);
   }
-  if (err != 0)
-    Fatal("posix_spawn: %s", strerror(err));
 
+  const int spawn_error = err;
   err = posix_spawnattr_destroy(&attr);
   if (err != 0)
     Fatal("posix_spawnattr_destroy: %s", strerror(err));
@@ -275,6 +280,19 @@ bool Subprocess::Start(SubprocessSet* set, const string& command) {
 
   if (!use_console_)
     close(subproc_stdout_fd);
+
+  if (spawn_error != 0) {
+    // No child was created. Report the error as a completed failed command,
+    // allowing normal keep-going, jobserver and diagnostic handling.
+    if (fd_ >= 0) {
+      close(fd_);
+      fd_ = -1;
+    }
+    pid_ = -1;
+    exit_status_ = ExitFailure;
+    buf_ = string("posix_spawn: ") + executable + ": " +
+           strerror(spawn_error) + "\n";
+  }
   return true;
 }
 
@@ -293,6 +311,9 @@ void Subprocess::OnPipeReady() {
       Fatal("read: %s", strerror(errno));
     close(fd_);
     fd_ = -1;
+    // EOF only means the output descriptors have been closed. A wrapper may
+    // still be running. Reap without blocking; SIGCHLD will wake us if needed.
+    TryFinish(WNOHANG);
   }
 }
 
@@ -349,11 +370,9 @@ ExitStatus ParseExitStatus(int status) {
 } // anonymous namespace
 
 bool Subprocess::Done() const {
-  // Console subprocesses share console with ninja, and we consider them done
-  // when they exit.
-  // For other processes, we consider them done when we have consumed all their
-  // output and closed their associated pipe.
-  return (use_console_ && pid_ == -1) || (!use_console_ && fd_ == -1);
+  // Both the output pipe (if any) and the child must be finished.
+  // Otherwise Finish() could block the scheduler after an early pipe EOF.
+  return fd_ == -1 && pid_ == -1;
 }
 
 const string& Subprocess::GetOutput() const {
@@ -398,9 +417,10 @@ SubprocessSet::SubprocessSet() {
   if (sigprocmask(SIG_BLOCK, &set, &old_mask_) < 0)
     Fatal("sigprocmask: %s", strerror(errno));
 
-  // A launcher can already have SIGCHLD blocked. Console jobs have no pipe
-  // to wake the wait, so always allow SIGCHLD while waiting. Keep the mask
-  // we restore and pass to spawned commands exactly as inherited.
+  // A launcher can already have SIGCHLD blocked. Console jobs and jobs
+  // that close their output early have no pipe to wake the wait, so always
+  // allow SIGCHLD while waiting. Keep the mask we restore and pass to spawned
+  // commands exactly as inherited.
   wait_mask_ = old_mask_;
   sigdelset(&wait_mask_, SIGCHLD);
 
@@ -423,14 +443,14 @@ SubprocessSet::SubprocessSet() {
     Fatal("sigaction: %s", strerror(errno));
 }
 
-// Reaps console processes that have exited and moves them from the running set
-// to the finished set.
-void SubprocessSet::CheckConsoleProcessTerminated(SubprocessSet::WorkResult* work_result) {
+// Reap exited processes that no longer have an output pipe. Processes with
+// open pipes are reaped after EOF, so their pollfd entries stay valid.
+void SubprocessSet::CheckProcessTerminated(SubprocessSet::WorkResult* work_result) {
   if (!s_sigchld_received)
     return;
   auto kept = running_.begin();
   for (auto i = running_.begin(); i != running_.end(); ++i) {
-    if ((*i)->use_console_ && (*i)->TryFinish(WNOHANG)) {
+    if ((*i)->fd_ == -1 && (*i)->TryFinish(WNOHANG)) {
       finished_.push(*i);
       *work_result = WorkResult::SubprocFinished;
     } else {
@@ -463,7 +483,10 @@ Subprocess *SubprocessSet::Add(const string& command, bool use_console) {
     delete subprocess;
     return 0;
   }
-  running_.push_back(subprocess);
+  if (subprocess->Done())
+    finished_.push(subprocess);
+  else
+    running_.push_back(subprocess);
   return subprocess;
 }
 
@@ -503,10 +526,8 @@ SubprocessSet::WorkResult SubprocessSet::DoWork() {
   s_sigchld_received = 0;
   int ret = ppoll(&fds.front(), nfds, NULL, &wait_mask_);
   const int poll_errno = ret < 0 ? errno : 0;
-  // Note: This can remove console processes from the running set, but that is
-  // not a problem for the pollfd set, as console processes are not part of the
-  // pollfd set (they don't have a fd).
-  CheckConsoleProcessTerminated(&work_result);
+  // Removed processes have no fd, so the pollfd set remains aligned.
+  CheckProcessTerminated(&work_result);
   if (ret == -1) {
     if (poll_errno != EINTR) {
       errno = poll_errno;
@@ -584,7 +605,7 @@ SubprocessSet::WorkResult SubprocessSet::DoWork() {
   s_sigchld_received = 0;
   int ret = pselect(nfds, (nfds > 0 ? &set : nullptr), 0, 0, 0, &wait_mask_);
   const int poll_errno = ret < 0 ? errno : 0;
-  CheckConsoleProcessTerminated(&work_result);
+  CheckProcessTerminated(&work_result);
   if (ret == -1) {
     if (poll_errno != EINTR) {
       errno = poll_errno;

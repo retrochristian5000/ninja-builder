@@ -753,6 +753,117 @@ build stamp-2: touch || dd-2
             actual_lines[2], "ninja: build stopped: multiple rules generate out."
         )
 
+    def test_closed_output_does_not_block_other_jobs(self):
+        # A compiler wrapper can close its diagnostics before finishing.
+        # Do not block the scheduler waiting for that process to exit.
+        python = shlex.quote(sys.executable).replace("$", "$$")
+        plan = f"""
+rule job
+  command = {python} helper.py $out
+build first: job
+build trigger: job
+build release: job trigger
+default first release
+"""
+        with BuildDir(plan) as b:
+            with open(os.path.join(b.path, 'helper.py'), 'w') as script:
+                script.write(dedent("""
+                    import os
+                    import pathlib
+                    import sys
+                    import time
+
+                    def wait_for(name):
+                        deadline = time.monotonic() + 5
+                        while not pathlib.Path(name).exists():
+                            if time.monotonic() >= deadline:
+                                sys.exit(17)
+                            time.sleep(0.01)
+
+                    target = sys.argv[1]
+                    if target == 'first':
+                        os.close(1)
+                        os.close(2)
+                        pathlib.Path('ready').touch()
+                        wait_for('release')
+                    elif target == 'trigger':
+                        wait_for('ready')
+                    pathlib.Path(target).touch()
+                """))
+            result = subprocess.run(
+                [NINJA_PATH, '-j2'], cwd=b.path, env=default_env,
+                capture_output=True, text=True, timeout=20,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(os.path.isfile(os.path.join(b.path, 'first')))
+            self.assertTrue(os.path.isfile(os.path.join(b.path, 'release')))
+
+    def test_direct_exec_and_shell_fallback(self):
+        python = shlex.quote(sys.executable).replace("$", "$$")
+        with BuildDir('') as b:
+            # Preserve spaces and empty arguments through direct argv launch.
+            with open(os.path.join(b.path, 'check.py'), 'w') as script:
+                script.write(
+                    "import pathlib, sys; assert sys.argv[1:] == ['a b', '']; "
+                    "pathlib.Path('argv').touch()\n"
+                )
+            script_path = os.path.join(b.path, 'script without shebang')
+            with open(script_path, 'w') as script:
+                script.write("printf fallback > fallback\n")
+            os.chmod(script_path, 0o755)
+            shell_command = shlex.quote(script_path).replace("$", "$$")
+            missing = shlex.quote(os.path.join(b.path, 'missing program'))
+            with open(os.path.join(b.path, 'build.ninja'), 'w') as manifest:
+                manifest.write(
+                    'rule direct\n'
+                    f"  command = {python} check.py 'a b' ''\n"
+                    'rule fallback\n'
+                    f'  command = {shell_command}\n'
+                    'rule missing\n'
+                    f'  command = {missing}\n'
+                    'build argv: direct\n'
+                    'build fallback: fallback\n'
+                    'build missing: missing\n'
+                    'default argv fallback missing\n'
+                )
+            result = subprocess.run(
+                [NINJA_PATH, '-j1', '-k0'], cwd=b.path, env=default_env,
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(result.returncode, 127, result.stdout + result.stderr)
+            self.assertIn('FAILED: [code=127] missing', result.stdout)
+            self.assertTrue(os.path.isfile(os.path.join(b.path, 'argv')))
+            with open(os.path.join(b.path, 'fallback')) as output:
+                self.assertEqual(output.read(), 'fallback')
+
+    def test_spawn_argument_limit_is_a_command_failure(self):
+        # Exceed the kernel's argv limit in both the direct and shell cases.
+        # Ninja must report a failed edge, not fatal-exit before independent
+        # targets get a chance to run under -k0.
+        limit = os.sysconf('SC_ARG_MAX')
+        if limit <= 0:
+            self.skipTest('ARG_MAX is unavailable')
+        huge_arg = 'x' * (limit + 1)
+        for prefix in ('/bin/true ', 'true '):
+            with self.subTest(prefix=prefix), BuildDir(
+                'rule bad\n'
+                f'  command = {prefix}{huge_arg}\n'
+                'rule good\n'
+                '  command = touch $out\n'
+                'build failed: bad\n'
+                'build independent: good\n'
+                'default failed independent\n'
+            ) as b:
+                result = subprocess.run(
+                    [NINJA_PATH, '-j1', '-k0'], cwd=b.path, env=default_env,
+                    capture_output=True, text=True, timeout=20,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('FAILED:', result.stdout)
+                self.assertIn('posix_spawn:', result.stdout)
+                self.assertNotIn('ninja: fatal:', result.stderr)
+                self.assertTrue(os.path.isfile(os.path.join(b.path, 'independent')))
+
     def test_console_with_inherited_sigchld_mask(self):
         # Console jobs do not have an output pipe to wake Ninja when they exit.
         python = shlex.quote(sys.executable).replace("$", "$$")
