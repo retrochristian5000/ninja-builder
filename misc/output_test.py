@@ -918,6 +918,136 @@ build second: console first
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(os.path.isfile(os.path.join(b.path, 'second')))
 
+    def _wait_for_child(self, path, proc):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                with open(path) as file:
+                    pid = int(file.read())
+                return pid
+            except (FileNotFoundError, ValueError):
+                if proc.poll() is not None:
+                    self.fail("Ninja exited before starting the child")
+                time.sleep(0.01)
+        self.fail("Timed out waiting for child readiness")
+
+    def _cleanup_interrupted_test(self, proc, child_pid):
+        # Clean only processes owned by this isolated fixture.
+        if proc.poll() is None:
+            if child_pid is not None:
+                try:
+                    os.kill(child_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            proc.kill()
+        proc.communicate(timeout=5)
+
+    def test_targeted_interrupt_console_and_inherited_mask(self):
+        python = shlex.quote(sys.executable).replace("$", "$$")
+        cases = (
+            (True, (), False, signal.SIGINT),
+            (False, (signal.SIGINT,), False, signal.SIGINT),
+            (True, (signal.SIGINT,), False, signal.SIGINT),
+            (True, (), True, signal.SIGTERM),
+            (False, (signal.SIGTERM,), False, signal.SIGTERM),
+            (False, (signal.SIGINT, signal.SIGTERM, signal.SIGHUP), False, signal.SIGHUP),
+        )
+        for console, blocked, shell, signum in cases:
+            with self.subTest(console=console, inherited_mask=blocked,
+                              shell=shell, signal=signum), BuildDir(
+                f"rule wait\n  command = {python} wait.py"
+                + ("; echo should-not-run" if shell else "") + "\n"
+                + ("  pool = console\n" if console else "")
+                + "build result: wait\n"
+            ) as b:
+                with open(os.path.join(b.path, "wait.py"), "w") as script:
+                    script.write(dedent("""
+                        import os, pathlib, time
+                        pathlib.Path(".ready").write_text(str(os.getpid()))
+                        pathlib.Path(".ready").replace("ready")
+                        time.sleep(15)
+                    """))
+                old = signal.pthread_sigmask(
+                    signal.SIG_BLOCK, blocked)
+                try:
+                    proc = subprocess.Popen([NINJA_PATH], cwd=b.path,
+                        env=default_env, stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE, start_new_session=True)
+                finally:
+                    signal.pthread_sigmask(signal.SIG_SETMASK, old)
+                child_pid = None
+                try:
+                    child_pid = self._wait_for_child(os.path.join(b.path, "ready"), proc)
+                    os.kill(proc.pid, signum)
+                    stdout, stderr = proc.communicate(timeout=3)
+                    self.assertEqual(proc.returncode, 130, stdout + stderr)
+                    self.assertNotIn(b"should-not-run", stdout.splitlines())
+                finally:
+                    self._cleanup_interrupted_test(proc, child_pid)
+
+    def test_interrupted_child_cancels_sibling(self):
+        python = shlex.quote(sys.executable).replace("$", "$$")
+        with BuildDir(f"""
+            rule wait
+              command = {python} wait.py
+            rule interrupt
+              command = {python} interrupt.py
+            build waiting: wait
+            build interrupted: interrupt
+            default waiting interrupted
+        """) as b:
+            with open(os.path.join(b.path, "wait.py"), "w") as script:
+                script.write(dedent("""
+                    import os, pathlib, time
+                    pathlib.Path(".ready").write_text(str(os.getpid()))
+                    pathlib.Path(".ready").replace("ready")
+                    time.sleep(15)
+                """))
+            with open(os.path.join(b.path, "interrupt.py"), "w") as script:
+                script.write(dedent("""
+                    import os, pathlib, signal, time
+                    while not pathlib.Path("ready").exists():
+                        time.sleep(.01)
+                    os.kill(os.getpid(), signal.SIGTERM)
+                """))
+            proc = subprocess.Popen([NINJA_PATH, "-j2"], cwd=b.path,
+                env=default_env, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, start_new_session=True)
+            child_pid = None
+            try:
+                child_pid = self._wait_for_child(os.path.join(b.path, "ready"), proc)
+                stdout, stderr = proc.communicate(timeout=3)
+                self.assertEqual(proc.returncode, 130, stdout + stderr)
+            finally:
+                self._cleanup_interrupted_test(proc, child_pid)
+
+    def test_native_signal_exit_codes(self):
+        python = shlex.quote(sys.executable).replace("$", "$$")
+        for name in ("SIGBUS", "SIGSYS", "SIGTRAP", "SIGEMT", "SIGKILL"):
+            if not hasattr(signal, name):
+                continue
+            with self.subTest(signal=name), BuildDir(f"""
+                rule crash
+                  command = {python} crash.py {name}
+                rule good
+                  command = touch $out
+                build failed: crash
+                build independent: good
+                default failed independent
+            """) as b:
+                with open(os.path.join(b.path, "crash.py"), "w") as script:
+                    script.write(dedent("""
+                        import os, resource, signal, sys
+                        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+                        os.kill(os.getpid(), getattr(signal, sys.argv[1]))
+                    """))
+                result = subprocess.run([NINJA_PATH, "-j1", "-k0"], cwd=b.path,
+                    env=default_env, capture_output=True, text=True, timeout=10)
+                status = 128 + getattr(signal, name)
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                self.assertIn(f"FAILED: [code={status}]", result.stdout)
+                self.assertTrue(os.path.isfile(os.path.join(b.path, "independent")))
+
     def test_issue_2681(self):
         """Ninja should return a status code of 130 when interrupted."""
         plan = r"""rule sleep

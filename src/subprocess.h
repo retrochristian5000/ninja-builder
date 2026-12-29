@@ -87,6 +87,8 @@ struct Subprocess {
   int fd_;
   /// PID of the subprocess. Set to -1 when the subprocess is reaped.
   pid_t pid_;
+  /// True when this child owns a process group we may safely signal.
+  bool own_process_group_ = false;
   /// In POSIX platforms it is necessary to use waitpid(WNOHANG) to know whether
   /// a certain subprocess has finished. This is done after output pipe EOF
   /// and for terminal subprocesses.
@@ -163,7 +165,7 @@ struct SubprocessSet {
   struct sigaction old_hup_act_;
   struct sigaction old_chld_act_;
   sigset_t old_mask_;
-  sigset_t wait_mask_;  // As inherited, except allow receipt of SIGCHLD.
+  sigset_t wait_mask_;  // Inherited mask minus Ninja-handled signals.
 
   int jobserver_fd_ = -1;
 #endif

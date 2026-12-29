@@ -1,0 +1,60 @@
+name: WHP POSIX subprocess signals
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'src/subprocess-posix.cc'
+      - 'src/subprocess.h'
+      - 'src/real_command_runner.cc'
+      - 'src/build.cc'
+      - 'misc/output_test.py'
+      - 'configure.py'
+      - '.github/workflows/signal-regression.yml'
+  pull_request:
+    paths:
+      - 'src/subprocess-posix.cc'
+      - 'src/subprocess.h'
+      - 'src/real_command_runner.cc'
+      - 'src/build.cc'
+      - 'misc/output_test.py'
+      - 'configure.py'
+      - '.github/workflows/signal-regression.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signals:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            backend: ppoll
+            options: ''
+          - os: ubuntu-latest
+            backend: pselect
+            options: '--force-pselect'
+          - os: macos-15
+            backend: native-pselect
+            options: ''
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.os }} / ${{ matrix.backend }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Bootstrap native Ninja
+        run: python3 configure.py --bootstrap --bootstrap-jobs=2 ${{ matrix.options }}
+      - name: Exercise real signal delivery and child reaping
+        run: >-
+          python3 misc/output_test.py
+          Output.test_targeted_interrupt_console_and_inherited_mask
+          Output.test_interrupted_child_cancels_sibling
+          Output.test_native_signal_exit_codes
+          Output.test_console_with_inherited_sigchld_mask
+          Output.test_console_with_inherited_sigchld_ignore
+          Output.test_issue_2681
+          Output.test_closed_output_does_not_block_other_jobs
+          Output.test_direct_exec_and_shell_fallback

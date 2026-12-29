@@ -214,11 +214,19 @@ bool Subprocess::Start(SubprocessSet* set, const string& command) {
   // default action in the new process image, so no explicit
   // POSIX_SPAWN_SETSIGDEF parameter is needed.
 
-  if (!use_console_) {
-    // Put the child in its own process group, so ctrl-c won't reach it.
+  // Interactive console commands must keep the foreground group for TTY
+  // access. A headless console command only needs inherited descriptors,
+  // not the caller's process group; isolate it so CI can cancel its entire
+  // shell/compiler process tree without signaling unrelated processes.
+  own_process_group_ = !use_console_ ||
+                       (!isatty(STDIN_FILENO) && !isatty(STDOUT_FILENO) &&
+                        !isatty(STDERR_FILENO));
+  if (own_process_group_) {
     flags |= POSIX_SPAWN_SETPGROUP;
     // No need to posix_spawnattr_setpgroup(&attr, 0), it's the default.
+  }
 
+  if (!use_console_) {
     // Open /dev/null over stdin.
     err = posix_spawn_file_actions_addopen(&action, 0, "/dev/null", O_RDONLY,
           0);
@@ -417,12 +425,17 @@ SubprocessSet::SubprocessSet() {
   if (sigprocmask(SIG_BLOCK, &set, &old_mask_) < 0)
     Fatal("sigprocmask: %s", strerror(errno));
 
-  // A launcher can already have SIGCHLD blocked. Console jobs and jobs
-  // that close their output early have no pipe to wake the wait, so always
-  // allow SIGCHLD while waiting. Keep the mask we restore and pass to spawned
-  // commands exactly as inherited.
+  // A launcher may already block one or more of Ninja's handled signals.
+  // Unblock them only during the atomic wait: otherwise a pending interrupt
+  // cannot wake an idle console job or a job with no output. Preserve the
+  // original mask for spawned commands and for restoration on destruction.
   wait_mask_ = old_mask_;
   sigdelset(&wait_mask_, SIGCHLD);
+  sigdelset(&wait_mask_, SIGINT);
+  sigdelset(&wait_mask_, SIGTERM);
+  sigdelset(&wait_mask_, SIGHUP);
+  interrupted_ = 0;
+  s_sigchld_received = 0;
 
   struct sigaction act;
   memset(&act, 0, sizeof(act));
@@ -660,12 +673,35 @@ Subprocess* SubprocessSet::NextFinished() {
 }
 
 void SubprocessSet::Clear() {
-  for (vector<Subprocess*>::iterator i = running_.begin();
-       i != running_.end(); ++i)
-    // Since the foreground process is in our process group, it will receive
-    // the interruption signal (i.e. SIGINT or SIGTERM) at the same time as us.
-    if (!(*i)->use_console_)
-      kill(-(*i)->pid_, interrupted_);
+  // A command can be interrupted independently of Ninja. In that case
+  // interrupted_ is zero, and kill(pid, 0) would only test existence, leaving
+  // other jobs running while their destructors block in waitpid().
+  int cancel_signal = interrupted_ ? interrupted_ : SIGTERM;
+  if (sigismember(&old_mask_, cancel_signal) == 1) {
+    // The child inherits the launcher's mask. Prefer an unblocked graceful
+    // cancellation signal instead of sending one that may never be handled.
+    // If all three are blocked, the caller has still requested an abort.
+    cancel_signal = SIGKILL;
+    for (int candidate : {SIGTERM, SIGINT, SIGHUP}) {
+      if (sigismember(&old_mask_, candidate) == 0) {
+        cancel_signal = candidate;
+        break;
+      }
+    }
+  }
+
+  for (Subprocess* subproc : running_) {
+    if (subproc->pid_ <= 0)
+      continue;
+    // Interactive console jobs share our foreground group for terminal I/O.
+    // A PID-directed signal does not reach them automatically. Address the
+    // console child by PID, never the caller's group. Other jobs own a group
+    // and may have compiler descendants.
+    const pid_t target = subproc->own_process_group_ ? -subproc->pid_ : subproc->pid_;
+    if (kill(target, cancel_signal) < 0 && errno != ESRCH)
+      Warning("kill(%d, %d): %s", static_cast<int>(target), cancel_signal,
+              strerror(errno));
+  }
   for (vector<Subprocess*>::iterator i = running_.begin();
        i != running_.end(); ++i)
     delete *i;
@@ -674,4 +710,5 @@ void SubprocessSet::Clear() {
   // or the build is interrupted. They remain owned by the set until popped.
   while (Subprocess* subproc = NextFinished())
     delete subproc;
+  interrupted_ = 0;
 }
