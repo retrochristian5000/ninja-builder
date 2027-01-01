@@ -17,7 +17,7 @@ jobs:
     container:
       image: fedora:40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - name: Install dependencies
         run: dnf install -y ninja-build cmake gtest-devel re2c clang util-linux clang-tools-extra
       - name: Linting
@@ -59,7 +59,7 @@ jobs:
     runs-on: ${{ matrix.host-os }}
     container: rockylinux/rockylinux:8
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - uses: codespell-project/actions-codespell@master
         with:
           ignore_words_list: fo,wee,addin,notin
@@ -127,7 +127,7 @@ jobs:
     runs-on: ${{ matrix.host-os }}
     container: ${{ matrix.image }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - name: Install dependencies
         run: |
           apt update
@@ -185,7 +185,7 @@ jobs:
     runs-on: ${{ matrix.host-os }}
     container: ${{ matrix.image }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false #https://docs.zizmor.sh/audits/#artipacked
       - name: Install dependencies
